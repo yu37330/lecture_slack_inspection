@@ -15,7 +15,7 @@ import statistics
 
 import yaml
 
-from diagnose_pjt04 import diagnose, compare, metrics, bucket
+from diagnose_pjt04 import diagnose, compare, metrics, bucket, extract_dev
 from experiment_selection import canonical, digest, items_from, output_new, require, valid_number
 from paired_statistics import paired_statistics
 from split_pjt04_dataset import DEFAULT_SEED, make_outputs
@@ -86,8 +86,8 @@ def _read_pair(cases, records, plan):
     for role in ROLES:
         raw = records[role]
         obj = json.loads(raw)
-        require(plan["evidence_kind"] != "declared_live" or obj.get("synthetic") is not True,
-                "synthetic receipt cannot be declared live")
+        require((obj.get("synthetic") is True) == (plan["evidence_kind"] == "synthetic"),
+                "synthetic evidence kind mismatch")
         identity = plan["identities"][role]
         items = items_from(raw)
         check = validate_run(cases, items, identity["model"], identity["region"])
@@ -97,6 +97,30 @@ def _read_pair(cases, records, plan):
         out = {item["vars"]["id"]: item["response"]["output"] for item in items}
         output[role] = (rows, out)
     return output
+
+
+def partition_receipt(source, split_dir, plan, lock, full_raw, role, partition):
+    """全件原票から指定分割のみ抽出。学習側にtest予測を渡さない。"""
+    check_plan(source, split_dir, plan, lock)
+    require(role in ROLES and partition in ("dev", "calibration", "test"),
+            "invalid role or partition")
+    parts, _ = _splits(source, split_dir)
+    obj = json.loads(full_raw)
+    require((obj.get("synthetic") is True) == (plan["evidence_kind"] == "synthetic"),
+            "synthetic evidence kind mismatch")
+    all_cases = [c for s in ("dev", "calibration", "test") for c in parts[s]]
+    selected = extract_dev(all_cases, parts[partition], items_from(full_raw))
+    identity = plan["identities"][role]
+    check = validate_run(parts[partition], selected, identity["model"], identity["region"])
+    require(check["integrity_pass"] and check["prediction_complete"],
+            "incomplete or inconsistent partition receipt")
+    return {
+        "schema": "pjt04-router-partition-v1", "scope": "offline_replay_only",
+        "synthetic": obj.get("synthetic") is True, "role": role, "partition": partition,
+        "plan_sha256": lock, "source_receipt_sha256": digest(full_raw),
+        "split_sha256": plan["split_sha256"][partition],
+        "results": {"results": selected},
+    }
 
 
 def features(text, micro_warn):
@@ -303,6 +327,12 @@ def main():
     a.add_argument("--region",required=True)
     a.add_argument("--evidence-kind",choices=("synthetic","declared_live"),required=True)
     a.add_argument("--max-route-rate",type=float,default=.35)
+    a=sub.add_parser("partition")
+    a.add_argument("--plan",type=Path,required=True)
+    a.add_argument("--plan-sha256",required=True)
+    a.add_argument("--receipt",type=Path,required=True)
+    a.add_argument("--role",choices=ROLES,required=True)
+    a.add_argument("--partition",choices=("dev","calibration","test"),required=True)
     for name in ("fit","evaluate"):
         a=sub.add_parser(name)
         a.add_argument("--plan",type=Path,required=True)
@@ -325,7 +355,10 @@ def main():
     else:
         plan=json.loads(args.plan.read_bytes())
         records=lambda split:{role:getattr(args,split+"_"+role).read_bytes() for role in ROLES}
-        if args.command=="fit":
+        if args.command=="partition":
+            result=partition_receipt(source,args.split,plan,args.plan_sha256,args.receipt.read_bytes(),
+                                     args.role,args.partition)
+        elif args.command=="fit":
             result=fit_policy(source,args.split,plan,args.plan_sha256,records("dev"),records("calibration"))
         else:
             result=evaluate_frozen(source,args.split,plan,args.plan_sha256,
