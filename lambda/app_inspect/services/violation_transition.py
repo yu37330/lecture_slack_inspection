@@ -32,6 +32,8 @@ def decide_edit_transition(
     result: ModerationResult,
     min_severity_to_alert: str,
 ) -> EditDecision:
+    if result.is_violation is None:
+        return EditDecision(action="no_action")
     if existing_page is None:
         if result.is_violation and severity_rank(result.severity) >= severity_rank(min_severity_to_alert):
             return EditDecision(action="create_new_violation")
