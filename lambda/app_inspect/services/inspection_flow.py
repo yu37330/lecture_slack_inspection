@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from common.notion_client import NotionClient
-from common.observability import log_error, log_info
+from common.observability import emit_metric, log_error, log_info
 
 from ..components.slack_identity import resolve_slack_identity
 from ..components.slack_notifier import (
@@ -158,6 +158,15 @@ def _create_violation_record_and_alert(
     return {"statusCode": 200, "body": "ok"}
 
 
+def _unresolved(context, inspect_event):
+    # 正常判定・違反確定・編集による解消とは区別し、再調査に必要なIDだけ記録。
+    log_info(context, action="moderation_unresolved", result="unresolved",
+             team_id=inspect_event.team_id, channel_id=inspect_event.channel_id,
+             message_ts=inspect_event.message_ts, kind=inspect_event.kind)
+    emit_metric(context, "ModerationUnresolved", 1)
+    return {"statusCode": 200, "body": "moderation_unresolved"}
+
+
 def handle_new_message(
     *,
     context: Any,
@@ -168,6 +177,8 @@ def handle_new_message(
     moderate_text: Callable[[str], ModerationResult],
 ) -> dict:
     result = moderate_text(inspect_event.text)
+    if result.is_violation is None:
+        return _unresolved(context, inspect_event)
 
     if not result.is_violation or severity_rank(result.severity) < severity_rank(cfg.min_severity_to_alert):
         log_info(context, action="judge", result="not_violation")
@@ -197,6 +208,8 @@ def handle_edited_message(
     moderate_text: Callable[[str], ModerationResult],
 ) -> dict:
     result = moderate_text(inspect_event.text)
+    if result.is_violation is None:
+        return _unresolved(context, inspect_event)
     existing_page = notion.find_violation_by_message_ts(inspect_event.message_ts)
 
     decision = decide_edit_transition(

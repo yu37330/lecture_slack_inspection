@@ -32,6 +32,10 @@ def run_moderation(
         )
         result = detector.detect(message_text, extra_articles=extra_articles)
 
+        if isinstance(result.reason, str) and result.reason.startswith("LLM判定エラー"):
+            return normalize_result({"is_violation": None, "rationale": "LLM judgment unresolved",
+                                     "method": result.method})
+
         return normalize_result({
             "is_violation": result.is_violation,
             "severity": _confidence_to_severity(result.confidence),
@@ -43,9 +47,9 @@ def run_moderation(
             "method": result.method,
         })
     except Exception as e:
-        print(f"Detection error: {e}")
+        # 生の例外には投稿・認証情報が含まれる可能性があるため型だけを残す。
         return normalize_result({
-            "is_violation": False,
-            "rationale": f"Error: {e}",
+            "is_violation": None,
+            "rationale": "Detection error: " + type(e).__name__,
             "method": None,
         })

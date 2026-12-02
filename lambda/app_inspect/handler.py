@@ -72,7 +72,7 @@ def _build_moderation_executor(
             else:
                 client = OpenAI(api_key=cfg.openai_api_key)
                 model = cfg.openai_model
-            log_info(context, action="info_text", text=text[:20]) # 違反対象のメッセージ最初の20文字を記録
+            log_info(context, action="moderation_input", text_length=len(text))
             
             result = run_moderation(
                 client,
@@ -177,7 +177,10 @@ def lambda_handler(event: dict, context: Any) -> dict:
             )
 
         emit_metric(context, "TotalLatencyMs", total_timer.ms(), unit="Milliseconds")
-        write_health(SERVICE, "正常", notion_api_key=cfg.notion_api_key)
+        if response.get("body") == "moderation_unresolved":
+            write_health(SERVICE, "エラー", "moderation unresolved", notion_api_key=cfg.notion_api_key)
+        else:
+            write_health(SERVICE, "正常", notion_api_key=cfg.notion_api_key)
         return response
 
     except Exception as e:
