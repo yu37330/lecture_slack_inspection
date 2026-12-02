@@ -350,3 +350,20 @@ python adaptive_router_pjt04.py --dataset datasets/testcases.yaml --split datase
 ```
 
 policy SHAを記録し、固定後にevaluateコマンドへ同じdev/calibration原票と `--policy`、`--policy-sha256`、`--test-micro`、`--test-lite` を渡す。結果には開発/校正/検証の原票ハッシュ、比較指標・群単位の探索的区間を保存する。結果のscopeはoffline replayであり、本採用を自動化しない。模擬原票には `synthetic: true` が必須で、申告ライブ原票との混在を拒否する。保存済み原票のハッシュ照合は真正な実行条件・実際の請求を証明しない。StudioへのRouter結果表示とライブ経路は未接続。
+
+
+### Evaluation Studio: Adaptive Router専用ページ
+
+固定testの結果を開発用Studioへ混ぜないため、同じ画面設計のRouter専用HTMLを生成する。既存の `evaluation_studio.py` は開発用のまま維持。Routerのplan/policyのSHA、dev/calibration/testの原票から再計算し、Micro/Lite単独、固定ルール、学習型、ランダムの比較、言語別FN、校正閾値、費用・逐次p95の再生推定、群単位の探索的区間を表示する。本文・選択IDを表示せず、ネットワーク・実行ボタンを持たない。欠損原票、改変されたpolicyは出力前に拒否する。
+
+```bash
+python router_studio.py --dataset datasets/testcases.yaml --split datasets/split-v1 --plan output/router-plan.json --plan-sha256 "$PLAN_SHA" --policy output/router-policy.json --policy-sha256 "$POLICY_SHA" --dev-micro output/router-dev-micro.json --dev-lite output/router-dev-lite.json --calibration-micro output/router-calibration-micro.json --calibration-lite output/router-calibration-lite.json --test-micro output/router-test-micro.json --test-lite output/router-test-lite.json --output output/router-studio.html
+```
+
+生成後は固定test結果を閲覧できる担当だけが開く。開発用の候補選定・再学習には戻さない。実cascade測定ではなく、費用が不明なら未確定である。
+
+### 判定不能の扱い（耐障害性改善の第一段階）
+
+従来、LLM判定失敗や判定器の例外を `is_violation=False` に変換すると、正常投稿として終了し、編集時には既存違反を解消扱いする可能性があった。今回、正常=False、違反=True、判定不能=Noneの3状態を区別する。既存の二値判定成功経路は変更しない。判定不能では、新規通知・違反解除を行わず、対象イベント識別子と未解決メトリクス、判定不能応答を記録する。ヘルスはエラーとし、投稿の先頭文字列のログ出力を除去する。バッチでは未解決数とタイムスタンプを返し、正常完了と区別する。
+
+Slack Events APIの応答は既存の200 ACK方針を維持する。これは永続的な再処理キュー・再送・運営通知・冪等性の実装ではない。未解決の耐久保存・再処理、クライアント初期化障害や外部通知失敗、条文選択のフォールバック、実際のMicro/Lite cascadeと失敗時ポリシーは別途対策する。ライブ実行・AWSデプロイは未実施。
