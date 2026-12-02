@@ -15,6 +15,7 @@ import yaml
 from split_pjt04_dataset import DEFAULT_SEED, LANGS, digest, make_outputs
 from validate_bedrock_run import validate_run
 from paired_statistics import paired_statistics, sample_size_plan
+from hypothesis_pjt04 import propose_hypotheses
 
 TAGS = ("category", "degree", "intent", "noise", "length")
 OUTCOMES = ("tp", "fp", "tn", "fn", "unresolved_positive", "unresolved_negative")
@@ -225,6 +226,7 @@ def main():
         "source_sha256": digest(source), "dev_sha256": manifest["splits"]["dev"]["sha256"],
         "baseline_receipt_sha256": digest(baseline_raw), "baseline": report,
         "independent_evaluation_sample_plan": sample_size_plan(),
+        "baseline_hypotheses": propose_hypotheses(rows),
     }
     if args.candidate is not None:
         raw = args.candidate.read_bytes()
