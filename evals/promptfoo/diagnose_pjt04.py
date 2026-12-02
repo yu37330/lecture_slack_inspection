@@ -14,6 +14,7 @@ import yaml
 
 from split_pjt04_dataset import DEFAULT_SEED, LANGS, digest, make_outputs
 from validate_bedrock_run import validate_run
+from paired_statistics import paired_statistics, sample_size_plan
 
 TAGS = ("category", "degree", "intent", "noise", "length")
 OUTCOMES = ("tp", "fp", "tn", "fn", "unresolved_positive", "unresolved_negative")
@@ -223,13 +224,15 @@ def main():
         "schema": "pjt04-dev-diagnostic-v1",
         "source_sha256": digest(source), "dev_sha256": manifest["splits"]["dev"]["sha256"],
         "baseline_receipt_sha256": digest(baseline_raw), "baseline": report,
+        "independent_evaluation_sample_plan": sample_size_plan(),
     }
     if args.candidate is not None:
         raw = args.candidate.read_bytes()
         candidate, candidate_rows = diagnose(dev, json.loads(raw)["results"]["results"],
                                              args.candidate_model, args.candidate_region)
         result.update(candidate_receipt_sha256=digest(raw), candidate=candidate,
-                      comparison=compare(rows, candidate_rows))
+                      comparison=compare(rows, candidate_rows),
+                      statistical_comparison=paired_statistics(rows, candidate_rows))
     # レビュー候補IDを含む。repo内ならGit除外済みoutput配下だけ許可する。
     repo = Path(__file__).resolve().parents[2]
     target = args.output.resolve()
