@@ -41,6 +41,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         scanned = 0
         violations = 0
         duplicates = 0
+        unresolved = []
         next_oldest: Optional[str] = None
 
         for msg in iter_channel_messages(slack, channel_id, oldest=oldest, latest=latest, sleep_ms=cfg.sleep_ms):
@@ -55,6 +56,11 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 continue
 
             result = _moderate(cfg, openai_client, text)
+            if result.is_violation is None:
+                unresolved.append(msg.get("ts"))
+                log_info(ctx, action="moderation_unresolved", result="unresolved",
+                         team_id=team_id, channel_id=channel_id, message_ts=msg.get("ts"))
+                continue
             if not result.is_violation:
                 continue
 
@@ -84,10 +90,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
         emit_metric(ctx, "BatchScanned", scanned)
         emit_metric(ctx, "BatchViolations", violations)
         emit_metric(ctx, "BatchDuplicates", duplicates)
+        emit_metric(ctx, "BatchModerationUnresolved", len(unresolved))
         emit_metric(ctx, "BatchTotalMs", timer.ms(), unit="Milliseconds")
 
         result = {
-            "ok": True,
+            "ok": not unresolved,
+            "unresolved_count": len(unresolved),
+            "unresolved_message_ts": unresolved,
             "scanned": scanned,
             "violations": violations,
             "duplicates": duplicates,
