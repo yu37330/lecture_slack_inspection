@@ -124,7 +124,7 @@ class ViolationDetector:
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -181,6 +181,11 @@ class ViolationDetector:
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
+        elif self.detection_mode == "bedrock":
+            result = self._judge_by_chat_pipeline(text, articles)
+            method = "Bedrock"
+            if result.get("reason", "").startswith("[luna] "):
+                result["reason"] = "[bedrock] " + result["reason"][7:]
         else:
             result = self._judge_by_llm(text, articles)
             method = "LLM"
