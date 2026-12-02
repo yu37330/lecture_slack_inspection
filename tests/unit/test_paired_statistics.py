@@ -143,3 +143,64 @@ def test_invalid_bootstrap_parameters(repetitions,seed):
     b,c = pairs()
     with pytest.raises(ValueError):
         paired_statistics(b,c,repetitions=repetitions,seed=seed)
+
+
+def test_diagnostic_cli_includes_statistics(tmp_path):
+    import json
+    import subprocess
+    import yaml
+    from split_pjt04_dataset import make_outputs, DEFAULT_SEED
+
+    baseline, candidate = pairs()
+    cases = []
+    for row in baseline:
+        positive = row["outcome"] in ("tp", "fn")
+        cases.append({"vars": {
+            "id": row["id"], "scenario_id": row["scenario_id"],
+            "language": row["language"], "text": "synthetic " + row["id"],
+            "expected_is_violation": positive,
+            "expected_article": "rule" if positive else "",
+        }})
+    source = yaml.safe_dump(cases, allow_unicode=True).encode("utf-8")
+    src = tmp_path / "synthetic.yaml"
+    src.write_bytes(source)
+    files, manifest = make_outputs(source, DEFAULT_SEED)
+    split = tmp_path / "split"
+    split.mkdir()
+    for name, body in files.items():
+        (split / name).write_bytes(body)
+    dev = yaml.safe_load(files["dev.yaml"])
+
+    def receipt(selected, rows):
+        by_id = {r["id"]: r for r in rows}
+        return {"synthetic": True, "results": {"results": [
+            {"vars": c["vars"], "response": {"output": {
+                "is_violation": by_id[c["vars"]["id"]]["outcome"] in ("tp", "fp"),
+                "article_id": c["vars"]["expected_article"],
+                "method": "Bedrock", "error": None, "cost_usd": None,
+                "usage_complete": False,
+                "calls": [{"api": "bedrock", "model": "synthetic-offline",
+                           "region": "offline", "status": "ok"}],
+            }}} for c in selected
+        ]}}
+
+    b = tmp_path / "synthetic_baseline.json"
+    c = tmp_path / "synthetic_candidate.json"
+    b.write_text(json.dumps(receipt(cases, baseline)), encoding="utf-8")
+    c.write_text(json.dumps(receipt(dev, candidate)), encoding="utf-8")
+    output = tmp_path / "synthetic_report.json"
+    script = Path(__file__).resolve().parents[2] / "evals" / "promptfoo" / "diagnose_pjt04.py"
+    p = subprocess.run([
+        sys.executable, str(script), "--dataset", str(src), "--split", str(split),
+        "--baseline", str(b), "--model", "synthetic-offline", "--region", "offline",
+        "--candidate", str(c), "--candidate-model", "synthetic-offline",
+        "--candidate-region", "offline", "--output", str(output),
+    ], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr
+    report = json.loads(output.read_text(encoding="utf-8"))
+    stats = report["statistical_comparison"]
+    assert stats["scope"].startswith("development-only")
+    assert stats["overall"]["recall"]["scenario_groups"] == 2
+    assert stats["overall"]["false_positive_rate"]["scenario_groups"] == 2
+    assert report["dev_sha256"] == manifest["splits"]["dev"]["sha256"]
+    assert report["independent_evaluation_sample_plan"]["minimum_groups"][0]["positive_groups"] == 59
