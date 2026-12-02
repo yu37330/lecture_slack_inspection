@@ -10,6 +10,7 @@ prompt には投稿の本文（{{text}}）が入る。output は JSON の dict�
 from __future__ import annotations
 
 import sys
+import os
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -21,6 +22,8 @@ def call_api(prompt: str, options: dict, context: dict) -> dict:
     cfg = (options or {}).get("config", {}) or {}
     mode = cfg.get("mode", "decisions")
     model = cfg.get("model") or None
+    if mode == "bedrock":
+        model = os.getenv("BEDROCK_EVAL_MODEL_ID") or model
     result = harness.detect(prompt, mode=mode, model=model, prompts_from_head=bool(cfg.get("prompts_from_head", False)))
     tokens_in = sum((c.get("in") or 0) for c in result["calls"])
     tokens_out = sum((c.get("out") or 0) for c in result["calls"])
