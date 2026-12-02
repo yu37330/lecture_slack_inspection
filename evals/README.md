@@ -299,3 +299,23 @@ python frozen_experiment.py --dataset datasets/testcases.yaml --split datasets/s
 ```
 
 実際の判定器とBedrock互換層を通し、要求のハッシュだけを記録します。予定外・不足・余剰の応答を拒否します。模擬原票はsyntheticと明示し、実費用・実遅延はnullにします。明示的にsyntheticとされた原票はdeclared_live計画に利用できません。ハッシュは内容整合性の検査であり、署名・実サービス利用の真正性の証明ではありません。ライブ実行入口、候補の独立レビュー、予算・権限確認、実際のB0/候補の比較と最終採用は未実施です。出力はGit除外領域かリポジトリ外に置きます。
+
+
+### Evaluation Studio（ローカル読取専用）
+
+固定分割・基準原票・計画SHA・候補原票を照合し、診断、統計評価、候補選定を再計算して静的HTMLに出力します。ブラウザからの実験実行、外部通信、投稿本文・ケースIDの表示はありません。候補の未完・無効状態や費用未確定をそのまま表示します。
+
+合成デモ（AWS認証不要、実モデルの精度を示すものではない）:
+
+```bash
+cd evals/promptfoo
+python studio_demo.py --output output/studio-demo.html
+```
+
+正式な実行原票を取得した場合（開発分割の分析のみ）:
+
+```bash
+python evaluation_studio.py --dataset datasets/testcases.yaml --split datasets/split-v1 --baseline output/bedrock-micro-b0.json --plan output/experiment-plan.json --expected-plan-sha256 "$PLAN_SHA" --candidate H02_RULE_COVERAGE=output/candidate-h02-dev.json --output output/studio.html
+```
+
+生成ファイルをブラウザで開きます。既存ファイルは上書きしません。出力はGit除外済みoutput配下またはリポジトリ外。合成結果と申告ライブ原票を明示的に区別します。原票からの再計算と内容ハッシュ照合は実行設定の真正性・独立最終評価・本番採用を証明しません。各言語の統計区間は開発上の探索値です。
