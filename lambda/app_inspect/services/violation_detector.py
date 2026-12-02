@@ -10,7 +10,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
 
@@ -116,9 +116,11 @@ class ViolationDetector:
         judge_model: str,
         articles_path: Optional[str] = None,
         detection_mode: Optional[str] = None,
+        prompt_loader: Optional[Callable[[str, str], str]] = None,
     ):
         self.client = openai_client
         self.judge_model = judge_model
+        self._prompt_loader = prompt_loader
 
         mode_raw = detection_mode if detection_mode is not None else os.environ.get("DETECTION_MODE")
         mode = mode_raw.strip().lower() if mode_raw else ""
@@ -151,6 +153,12 @@ class ViolationDetector:
         self._article_id_by_title = {
             a.get("article"): a["id"] for a in self.articles if a.get("article")
         }
+
+    def _prompt(self, filename: str, default: str = "") -> str:
+        # 実験用の固定プロンプトはこのインスタンスだけで使用する。
+        if self._prompt_loader is not None:
+            return self._prompt_loader(filename, default)
+        return _load_prompt(filename, default)
 
     def detect(self, text: str, extra_articles: Optional[list] = None) -> DetectionResult:
         """articles.json + extra_articles を全部 LLM に渡して判定。
@@ -239,7 +247,7 @@ class ViolationDetector:
     def _judge_by_llm(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)
 
-        template = _load_prompt("judge_violation.txt", _DEFAULT_JUDGE_PROMPT)
+        template = self._prompt("judge_violation.txt", _DEFAULT_JUDGE_PROMPT)
         prompt = _render_template(template, text=text, articles_text=articles_text)
 
         messages = [{"role": "user", "content": prompt}]
@@ -282,8 +290,8 @@ class ViolationDetector:
                 for c in candidates
             ]
         )
-        guide = _load_prompt("article_guide.txt")
-        template = _load_prompt("judge_article.txt")
+        guide = self._prompt("article_guide.txt")
+        template = self._prompt("judge_article.txt")
         prompt_template = _render_template(
             template, article_guide=guide, candidates_text=candidates_text
         )
@@ -339,10 +347,10 @@ class ViolationDetector:
     def _judge_by_decisions(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)
 
-        template = _load_prompt("judge_decision.txt")
+        template = self._prompt("judge_decision.txt")
         rendered_template = _render_template(template, articles_text=articles_text)
 
-        guide = _load_prompt("article_guide.txt")
+        guide = self._prompt("article_guide.txt")
         article_instructions = (
             "この投稿が警告の対象だとしたら、最も当てはまる条文を 1 つ選ぶ。\n\n"
             + guide
@@ -439,12 +447,12 @@ class ViolationDetector:
     def _judge_by_chat_pipeline(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)
 
-        template = _load_prompt("judge_decision.txt")
+        template = self._prompt("judge_decision.txt")
         part1 = _render_template(template, articles_text=articles_text).replace(
             _DECISION_TEXT_PLACEHOLDER, text
         )
-        part2 = _load_prompt("article_guide.txt")
-        part3 = _load_prompt("judge_decision_chat_output.txt")
+        part2 = self._prompt("article_guide.txt")
+        part3 = self._prompt("judge_decision_chat_output.txt")
         prompt = part1 + part2 + part3
 
         article_ids = [a["id"] for a in articles]
