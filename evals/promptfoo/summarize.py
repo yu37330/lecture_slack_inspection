@@ -209,4 +209,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # WindowsのCP932では集計の「—」や多言語の文字を出力できない。
+    # 端末・パイプ・ファイル出力のいずれもUTF-8に統一する。
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())
