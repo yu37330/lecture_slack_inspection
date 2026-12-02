@@ -7,7 +7,7 @@ InspectEventKind = Literal["new_message", "edited_message"]
 
 @dataclass(frozen=True)
 class ModerationResult:
-    is_violation: bool
+    is_violation: bool | None
     severity: Severity
     categories: list[str]
     rationale: str
@@ -38,7 +38,9 @@ class SlackIdentity:
 
 
 def normalize_result(raw: dict) -> ModerationResult:
-    is_violation = bool(raw.get("is_violation", False))
+    # 判定不能・型不正は正常判定Falseに変換しない。
+    value = raw.get("is_violation")
+    is_violation = value if type(value) is bool else None
     severity = str(raw.get("severity", "low")).lower()
     if severity not in ("low", "medium", "high"):
         severity = "low"
