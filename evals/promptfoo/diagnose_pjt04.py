@@ -230,9 +230,14 @@ def main():
                                              args.candidate_model, args.candidate_region)
         result.update(candidate_receipt_sha256=digest(raw), candidate=candidate,
                       comparison=compare(rows, candidate_rows))
-    # レビュー候補IDを含むので出力は必ずローカルのGit除外領域に保存する。
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x", encoding="utf-8") as f:
+    # レビュー候補IDを含む。repo内ならGit除外済みoutput配下だけ許可する。
+    repo = Path(__file__).resolve().parents[2]
+    target = args.output.resolve()
+    ignored_output = repo / "evals" / "promptfoo" / "output"
+    if target.is_relative_to(repo) and not target.is_relative_to(ignored_output):
+        ap.error("report inside repository must be under evals/promptfoo/output")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("x", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
         f.write("\n")
     print(json.dumps({"scope": "dev_only", "rows": len(dev),
