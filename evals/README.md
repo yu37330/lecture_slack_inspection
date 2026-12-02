@@ -280,3 +280,22 @@ Windowsでは環境変数をPowerShellの `$env:変数名 = "値"` で設定し�
 全体・言語別の見逃し増加をFAILとし、未解決や費用/時間欠損をHOLD、不一致原票をINVALIDとします。未解決があっても確定した見逃し悪化はFAILに残します。費用/時間上限は計画作成時のみ任意で設定できます。誤検知件数、最弱言語のRecall、推定総費用、判定p95の4目的で非支配集合を求め、F1だけの比較結果も併記します。候補未完なら既知の非支配集合を表示しても最終選定はHOLDです。
 
 開発分割の観測値を比較する仕組みであり、候補設定の真正な事前登録や実推論を証明しません。`--evidence-kind synthetic` は模擬検証専用、`declared_live` は呼出し側の申告であり独立認証済みの意味ではありません。価格の妥当性・実行設定の証跡・重大ケース・校正・独立最終評価を別途確認し、デプロイや本採用を自動化しません。
+
+
+### 固定プロンプト候補とオフライン実行
+
+`frozen_experiment.py` は実験計画から、基準B0と各改善仮説の候補プロンプトを固定します。既存ファイルや本番設定を書き換えず、判定器インスタンスごとに専用の読み込み関数を渡します。自作対比例の追加は対応する誤検知カテゴリがある場合に限定します。未対応カテゴリや実行経路の障害はNEEDS_DESIGNとし、その他もレビュー待ちです。
+
+```bash
+python frozen_experiment.py --dataset datasets/testcases.yaml --split datasets/split-v1 --baseline output/bedrock-micro-b0.json --plan output/experiment-plan.json --expected-plan-sha256 "$PLAN_SHA" prepare --output output/frozen-bundle.json
+```
+
+表示されたbundle SHAを記録します。計画、データ、規約内容、元プロンプト・変更候補、関係コードの内容ハッシュ、モデル・リージョン・推論設定を保存し、実行時に再計算します。変更は1ファイルだけです。基準原票の過去の実行設定は遡って証明できないため、実比較では固定条件でB0を再測定してください。
+
+現時点の実行入口は合成fixture専用です。`synthetic` の計画と、開発用の全ケースIDに対してConverse応答を順に指定したJSON（schema: pjt04-synthetic-converse-v1、cases: ID -> [{payload: JSON object}, ...]、通信失敗は {failure: true}）が必要です。
+
+```bash
+python frozen_experiment.py --dataset datasets/testcases.yaml --split datasets/split-v1 --baseline output/synthetic-b0.json --plan output/synthetic-plan.json --expected-plan-sha256 "$PLAN_SHA" simulate --bundle output/synthetic-bundle.json --expected-bundle-sha256 "$BUNDLE_SHA" --candidate H03_MULTILINGUAL --script output/synthetic-script.json --output output/synthetic-candidate.json
+```
+
+実際の判定器とBedrock互換層を通し、要求のハッシュだけを記録します。予定外・不足・余剰の応答を拒否します。模擬原票はsyntheticと明示し、実費用・実遅延はnullにします。明示的にsyntheticとされた原票はdeclared_live計画に利用できません。ハッシュは内容整合性の検査であり、署名・実サービス利用の真正性の証明ではありません。ライブ実行入口、候補の独立レビュー、予算・権限確認、実際のB0/候補の比較と最終採用は未実施です。出力はGit除外領域かリポジトリ外に置きます。
