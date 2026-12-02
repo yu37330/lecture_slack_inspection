@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import time
 from types import SimpleNamespace
 from typing import Callable
@@ -100,11 +101,15 @@ class BedrockChatClient:
             "usage_known": False, "status": "error"}
         start = time.monotonic()
         try:
-            response = self.runtime.converse(
-                modelId=model,
-                messages=converted,
-                inferenceConfig={"maxTokens": self.max_tokens, "temperature": self.temperature},
-            )
+            request = {
+                "modelId": model, "messages": converted,
+                "inferenceConfig": {"maxTokens": self.max_tokens, "temperature": self.temperature},
+            }
+            # 送信内容を保存せず、実際にSDKへ渡した要求のハッシュだけ記録する。
+            record["request_sha256"] = hashlib.sha256(json.dumps(
+                request, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                separators=(",", ":")).encode("utf-8")).hexdigest()
+            response = self.runtime.converse(**request)
             usage = response.get("usage", {})
             record.update({"in": usage.get("inputTokens", 0),
                            "out": usage.get("outputTokens", 0),
