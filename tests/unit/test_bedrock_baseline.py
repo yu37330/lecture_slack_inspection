@@ -115,3 +115,62 @@ def test_cost_with_explicit_rates(monkeypatch, harness_module):
     assert h.bedrock_cost(calls) == pytest.approx(0.00014)
     calls[0]["usage_known"] = False
     assert h.bedrock_cost(calls) is None
+
+
+def test_real_sdk_request_contract_without_network():
+    import boto3
+    from botocore.stub import Stubber
+
+    client = boto3.client("bedrock-runtime", region_name="ap-northeast-1",
+                          aws_access_key_id="testing", aws_secret_access_key="testing")
+    schema = {"type": "object", "properties": {"decision": {"type": "string", "enum": ["safe", "warn"]}},
+              "required": ["decision"], "additionalProperties": False}
+    response = {
+        "output": {"message": {"role": "assistant", "content": [{"text": '{"decision":"safe"}'}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120},
+        "metrics": {"latencyMs": 10},
+    }
+    expected = {"modelId": MODEL, "messages": [{"role": "user", "content": [{"text":
+        "synthetic\n\nReturn only a JSON object matching this JSON Schema (no markdown):\n"
+        + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))}]}],
+        "inferenceConfig": {"maxTokens": 1024, "temperature": 0.0}}
+    with Stubber(client) as stub:
+        stub.add_response("converse", response, expected)
+        calls = []
+        result = BedrockChatClient(client, observer=calls.append).create(
+            model=MODEL, messages=[{"role": "user", "content": "synthetic"}],
+            response_format={"type": "json_schema", "json_schema": {"schema": schema}})
+        assert json.loads(result.choices[0].message.content) == {"decision": "safe"}
+        assert calls[0]["usage_known"] and calls[0]["region"] == "ap-northeast-1"
+        stub.assert_no_pending_responses()
+
+
+def test_promptfoo_provider_with_bedrock(monkeypatch, harness_module):
+    import provider
+
+    h = harness_module
+    rt = runtime(reply({"decision": "safe", "candidates": [], "reason": "synthetic"}))
+    monkeypatch.setattr(h.BedrockChatClient, "from_environment",
+                        lambda **kw: BedrockChatClient(rt, **kw))
+    monkeypatch.setattr(h, "get_client", Mock(side_effect=AssertionError("must not use OpenAI")))
+    monkeypatch.setenv("BEDROCK_EVAL_MODEL_ID", "amazon.nova-lite-v1:0")
+    monkeypatch.delenv("BEDROCK_PRICES_JSON", raising=False)
+    result = provider.call_api("synthetic", {"config": {"mode": "bedrock"}}, {})
+    assert result["output"]["is_violation"] is False
+    assert "cost" not in result
+    assert result["tokenUsage"]["total"] == 120
+    assert rt.converse.call_args.kwargs["modelId"] == "amazon.nova-lite-v1:0"
+
+
+def test_missing_usage_is_not_counted_as_zero(monkeypatch, harness_module):
+    import provider
+
+    h = harness_module
+    rt = runtime(reply({"decision": "safe", "candidates": [], "reason": "synthetic"}, usage=False))
+    monkeypatch.setattr(h.BedrockChatClient, "from_environment",
+                        lambda **kw: BedrockChatClient(rt, **kw))
+    result = provider.call_api("synthetic", {"config": {"mode": "bedrock"}}, {})
+    assert result["output"]["is_violation"] is False
+    assert result["output"]["usage_complete"] is False
+    assert "tokenUsage" not in result and "cost" not in result
