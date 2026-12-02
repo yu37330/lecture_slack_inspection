@@ -210,3 +210,46 @@ def test_full_receipt_partition(sample):
     with pytest.raises(ValueError,match="coverage"):
         partition_receipt(raw,split,plan,lock,canonical({"synthetic":True,"results":{"results":items}}),
                           "micro","dev")
+
+
+def test_router_studio_verified_and_private(sample,tmp_path):
+    from router_studio import render
+    raw, split, plan, lock, policy, records, _ = sample
+    target=tmp_path/"router.html"
+    render(raw,split,plan,lock,policy,digest(canonical(policy)),records["dev"],
+           records["calibration"],records["test"],target)
+    html=target.read_text(encoding="utf-8")
+    assert "Adaptive Router" in html and "合成デモ・実モデル未測定" in html
+    assert "固定test専用" in html and "26.7%" in html
+    assert "Synthetic case" not in html and "fictional-1-0-ja" not in html
+    assert "<script>" not in html and "default-src 'none'" in html
+    assert "本採用判断なし" in html
+    with pytest.raises(FileExistsError):
+        render(raw,split,plan,lock,policy,digest(canonical(policy)),records["dev"],
+               records["calibration"],records["test"],target)
+
+
+def test_router_studio_rejects_tampered_policy(sample,tmp_path):
+    from router_studio import render
+    raw, split, plan, lock, policy, records, _ = sample
+    target=tmp_path/"invalid.html"
+    tampered=copy.deepcopy(policy)
+    tampered["threshold"]=.99
+    with pytest.raises(ValueError,match="policy lock"):
+        render(raw,split,plan,lock,tampered,digest(canonical(policy)),records["dev"],
+               records["calibration"],records["test"],target)
+    assert not target.exists()
+
+
+def test_router_studio_no_invalid_receipt_output(sample,tmp_path):
+    from router_studio import render
+    raw,split,plan,lock,policy,records,_=sample
+    test=dict(records["test"])
+    broken=json.loads(test["lite"])
+    broken["results"]["results"][0]["response"]["output"]["is_violation"]=None
+    test["lite"]=canonical(broken)
+    target=tmp_path/"invalid.html"
+    with pytest.raises(ValueError,match="router receipt"):
+        render(raw,split,plan,lock,policy,digest(canonical(policy)),records["dev"],
+               records["calibration"],test,target)
+    assert not target.exists()
