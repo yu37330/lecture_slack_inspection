@@ -163,9 +163,20 @@ def main() -> int:
     lat = [o["latency_sec"] for o in ok if o.get("latency_sec") is not None]
     if lat:
         print(f"- 判定時間（秒）: 中央値 {statistics.median(lat):.2f}、95 パーセンタイル {pct(lat, 0.95):.2f}、最大 {max(lat):.2f}")
-    warn_cost = [o["cost_usd"] for o in ok if o.get("is_violation")]
-    safe_cost = [o["cost_usd"] for o in ok if not o.get("is_violation")]
-    if ok:
+    all_outputs = [rec["out"] for rec in first.values()]
+    known_costs = [o["cost_usd"] for o in all_outputs if isinstance(o.get("cost_usd"), (int, float))]
+    unknown_costs = len(all_outputs) - len(known_costs)
+    failed_calls = sum(o.get("failed_calls", 0) for o in all_outputs)
+    if any(o.get("method") == "Bedrock" or "usage_complete" in o for o in all_outputs):
+        print(f"- Bedrock異常呼出し数（再試行・条文選択フォールバックを含む）: {failed_calls}")
+    if unknown_costs:
+        print(f"- 費用: 未確定 {unknown_costs}/{len(all_outputs)} 件。全体平均は算出しない。")
+    elif known_costs:
+        total = sum(known_costs)
+        print(f"- 全対象の推定費用（失敗を含む）: {total:.6f} USD、1投稿平均 {total / len(all_outputs):.6f} USD")
+    warn_cost = [o["cost_usd"] for o in ok if o.get("is_violation") and isinstance(o.get("cost_usd"), (int, float))]
+    safe_cost = [o["cost_usd"] for o in ok if not o.get("is_violation") and isinstance(o.get("cost_usd"), (int, float))]
+    if ok and not unknown_costs:
         avg = sum(o["cost_usd"] for o in ok) / len(ok)
         line = f"- 費用: このデータセットでの 1 投稿あたり平均 {avg:.6f} ドル"
         if warn_cost and safe_cost:
