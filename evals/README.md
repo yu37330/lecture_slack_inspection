@@ -319,3 +319,34 @@ python evaluation_studio.py --dataset datasets/testcases.yaml --split datasets/s
 ```
 
 生成ファイルをブラウザで開きます。既存ファイルは上書きしません。出力はGit除外済みoutput配下またはリポジトリ外。合成結果と申告ライブ原票を明示的に区別します。原票からの再計算と内容ハッシュ照合は実行設定の真正性・独立最終評価・本番採用を証明しません。各言語の統計区間は開発上の探索値です。
+
+
+### PJT04 Adaptive Router（保存原票によるオフライン比較）
+
+`adaptive_router_pjt04.py` はMicroとLiteの個別判定原票を使い、Micro誤り・Lite正解の救済可能性を学習する。正解・言語ラベル・Liteの予測・自己申告confidenceは経路選択時の特徴に含めない。本文の長さ、疑問符、引用符、URLらしい文字列、Micro確定判定を使用する。
+
+- devで正則化ロジスティック回帰を学習。救済ラベルに変化がないときは再判定なしとする。
+- calibrationで固定閾値候補から、全体/言語別FN非増加と追加判定率上限を満たすものを比較し、FP・FN・追加判定数の順で選択する。
+- policy SHAを固定してtestを評価する。Micro単独、Lite単独、学習型、同追加判定数の疑問符優先ルール、ランダム50反復を比較する。
+- Lite置換の品質条件（全体・言語別FN非増加、全体FP非増加）はMicro非悪化と区別する。費用はMicro全件と選択Liteの使用量に基づく原票推定値の和。時間は各投稿の逐次処理時間の再生推定であり、実cascade測定ではない。欠損費用・時間はnull。
+- 追加判定率35%は暫定的な実験条件であり、オンライン予算制御ではない。testの判定結果を学習・再選定に戻さない。実運用、重大ケース、独立最終評価は別工程。
+
+講座用AWSで両モデルの全件原票を取得した後に実行する例（モデルID・リージョンは許可された実値を指定）:
+
+```bash
+python adaptive_router_pjt04.py --dataset datasets/testcases.yaml --split datasets/split-v1 plan --micro-model "$MICRO" --lite-model "$LITE" --region "$REGION" --evidence-kind declared_live --output output/router-plan.json
+```
+
+出力されたplan SHAを固定する。モデルごとに全件原票を分割し、学習工程にはdev/calibrationのファイルのみを渡す。
+
+```bash
+python adaptive_router_pjt04.py --dataset datasets/testcases.yaml --split datasets/split-v1 partition --plan output/router-plan.json --plan-sha256 "$PLAN_SHA" --receipt output/bedrock-micro-b0.json --role micro --partition dev --output output/router-dev-micro.json
+```
+
+同様にcalibration/testとLiteの原票を用意する。test原票は最終評価担当に分離する。
+
+```bash
+python adaptive_router_pjt04.py --dataset datasets/testcases.yaml --split datasets/split-v1 fit --plan output/router-plan.json --plan-sha256 "$PLAN_SHA" --dev-micro output/router-dev-micro.json --dev-lite output/router-dev-lite.json --calibration-micro output/router-calibration-micro.json --calibration-lite output/router-calibration-lite.json --output output/router-policy.json
+```
+
+policy SHAを記録し、固定後にevaluateコマンドへ同じdev/calibration原票と `--policy`、`--policy-sha256`、`--test-micro`、`--test-lite` を渡す。結果には開発/校正/検証の原票ハッシュ、比較指標・群単位の探索的区間を保存する。結果のscopeはoffline replayであり、本採用を自動化しない。模擬原票には `synthetic: true` が必須で、申告ライブ原票との混在を拒否する。保存済み原票のハッシュ照合は真正な実行条件・実際の請求を証明しない。StudioへのRouter結果表示とライブ経路は未接続。
