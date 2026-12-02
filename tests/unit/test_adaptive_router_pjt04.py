@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "evals/promptfoo"))
-from adaptive_router_pjt04 import build_plan, fit_policy, evaluate_frozen, features, score_online
+from adaptive_router_pjt04 import build_plan, fit_policy, evaluate_frozen, features, partition_receipt
 from experiment_selection import canonical, digest
 from split_pjt04_dataset import DEFAULT_SEED, LANGS, make_outputs
 
@@ -195,3 +195,18 @@ def test_live_plan_refuses_synthetic(sample):
     p=build_plan(raw,split,IDENTITIES,evidence_kind="declared_live")
     with pytest.raises(ValueError,match="synthetic"):
         fit_policy(raw,split,p,digest(canonical(p)),records["dev"],records["calibration"])
+
+
+def test_full_receipt_partition(sample):
+    raw, split, plan, lock, _, records, _ = sample
+    items = []
+    for name in ("dev", "calibration", "test"):
+        items.extend(json.loads(records[name]["micro"])["results"]["results"])
+    full = canonical({"synthetic": True, "results": {"results": items}})
+    part = partition_receipt(raw,split,plan,lock,full,"micro","calibration")
+    assert part["partition"] == "calibration" and part["source_receipt_sha256"] == digest(full)
+    assert part["results"] == json.loads(records["calibration"]["micro"])["results"]
+    items.pop()
+    with pytest.raises(ValueError,match="coverage"):
+        partition_receipt(raw,split,plan,lock,canonical({"synthetic":True,"results":{"results":items}}),
+                          "micro","dev")
