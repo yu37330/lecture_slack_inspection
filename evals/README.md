@@ -261,3 +261,22 @@ Windowsでは環境変数をPowerShellの `$env:変数名 = "値"` で設定し�
 通常の開発診断CLIには `baseline_hypotheses` が追加される。照合済みの開発結果から、判定不能、条文別見逃し、対訳間の見逃し差、誤検知、条文選択誤りに対応する実験仮説を抽出する。件数と元投稿群数、分母、変更する一要因、主要指標を出す。優先順は設計上の提案であり、原因の確定・LLMによる実験・自動採用は行わない。検証用原票は候補選定に使わない。
 
 独立最終評価データ（計画上は120元投稿・6言語720件）は、開発担当から分離した作成・レビューが必要。この48件や模擬原票で代替しない。
+
+
+### 改善実験の計画と制約付き候補比較
+
+`experiment_selection.py` は正式ベースライン原票を固定devへ絞り、前段の改善仮説から実験候補族を作ります。候補の変更要因・評価指標・データハッシュ・モデル/リージョン・基準原票・資源上限を計画に記録します。以下はAWS認証後、実原票を取得した場合の例です。
+
+```bash
+../.venv/bin/python experiment_selection.py --dataset datasets/testcases.yaml --split datasets/split-v1 --baseline output/bedrock-micro-b0.json plan --model "$BEDROCK_EVAL_MODEL_ID" --region "$AWS_DEFAULT_REGION" --evidence-kind declared_live --output output/experiment-plan.json
+```
+
+表示されたplan SHAを候補実行前に別途記録してください。候補ごとの具体的なコード・プロンプト差分、推論設定、価格版と実行来歴は別途固定し確認する必要があります。この計画は候補実行や変更そのものを自動化しません。実験候補の原票は同一dev・同一モデル/リージョンの単一変更比較として生成し、次のように渡します（IDは計画で提示されたもののみ）。
+
+```bash
+../.venv/bin/python experiment_selection.py --dataset datasets/testcases.yaml --split datasets/split-v1 --baseline output/bedrock-micro-b0.json select --plan output/experiment-plan.json --expected-plan-sha256 "$PLAN_SHA" --candidate H02_RULE_COVERAGE=output/candidate-h02-dev.json --output output/selection.json
+```
+
+全体・言語別の見逃し増加をFAILとし、未解決や費用/時間欠損をHOLD、不一致原票をINVALIDとします。未解決があっても確定した見逃し悪化はFAILに残します。費用/時間上限は計画作成時のみ任意で設定できます。誤検知件数、最弱言語のRecall、推定総費用、判定p95の4目的で非支配集合を求め、F1だけの比較結果も併記します。候補未完なら既知の非支配集合を表示しても最終選定はHOLDです。
+
+開発分割の観測値を比較する仕組みであり、候補設定の真正な事前登録や実推論を証明しません。`--evidence-kind synthetic` は模擬検証専用、`declared_live` は呼出し側の申告であり独立認証済みの意味ではありません。価格の妥当性・実行設定の証跡・重大ケース・校正・独立最終評価を別途確認し、デプロイや本採用を自動化しません。
