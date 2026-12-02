@@ -109,3 +109,22 @@ def test_incorrect_prediction_is_still_valid_measurement():
 def test_empty_expected_is_rejected():
     with pytest.raises(ValueError, match="empty"):
         validate_run([], [], MODEL)
+
+
+def test_summary_cli_uses_utf8_on_windows_codepage(tmp_path):
+    import json
+    import os
+    import subprocess
+
+    _, rows = fixtures()
+    # 正例なしの言語で未定義の比率「—」が出る。
+    result = tmp_path / "receipt.json"
+    result.write_text(json.dumps({"results": {"results": rows}}, ensure_ascii=False),
+                      encoding="utf-8")
+    script = Path(__file__).resolve().parents[2] / "evals" / "promptfoo" / "summarize.py"
+    env = dict(os.environ, PYTHONIOENCODING="cp932")
+    p = subprocess.run([sys.executable, str(script), str(result)],
+                       env=env, capture_output=True)
+    assert p.returncode == 0, p.stderr.decode("cp932", errors="replace")
+    assert "再現率" in p.stdout.decode("utf-8")
+    assert "—" in p.stdout.decode("utf-8")
