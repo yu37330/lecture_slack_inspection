@@ -26,6 +26,12 @@ def sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
+def rules_digest(raw):
+    # 改行コードなどの表記差では規約の版を変えない。
+    return sha(json.dumps(json.loads(raw), sort_keys=True, ensure_ascii=False,
+                          separators=(",", ":")).encode("utf-8"))
+
+
 def normalized(text):
     return " ".join(unicodedata.normalize("NFKC", text).split())
 
@@ -39,7 +45,7 @@ def load_design(raw, rules_raw):
     design = json.loads(raw)
     require(design.get("scope") == "dev_only" and design.get("reference_status") == "provisional",
             "development-only provisional references required")
-    require(design.get("rule_sha256") == sha(rules_raw), "rule version mismatch")
+    require(design.get("rule_sha256") == rules_digest(rules_raw), "rule version mismatch")
     rules = {r["id"] for r in json.loads(rules_raw)["articles"]}
     pairs = design.get("pairs")
     require(isinstance(pairs, list) and bool(pairs), "nonempty pairs required")
@@ -159,7 +165,7 @@ def main():
     require(yaml.safe_load(args.dataset.read_bytes()) == cases, "stress dataset version mismatch")
     raw = args.results.read_bytes()
     report = summarize(cases, meta, json.loads(raw)["results"]["results"], args.model, args.region)
-    report.update(design_sha256=sha(design_raw), rule_sha256=sha(rule_raw), receipt_sha256=sha(raw))
+    report.update(design_sha256=sha(design_raw), rule_sha256=rules_digest(rule_raw), receipt_sha256=sha(raw))
     target = args.output.resolve()
     if target.is_relative_to(REPO) and not target.is_relative_to(REPO / "evals/promptfoo/output"):
         parser.error("report inside repository must be under ignored output")
