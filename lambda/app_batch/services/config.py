@@ -32,7 +32,8 @@ def load_config(team_id: str) -> BatchConfig:
 
     return BatchConfig(
         slack_bot_token=slack_bot_token,
-        openai_api_key=get_secret("OPENAI_API_KEY_PARAM_NAME"),
+        openai_api_key=("" if _get_env("DETECTION_MODE").strip().lower() == "bedrock"
+                        else get_secret("OPENAI_API_KEY_PARAM_NAME")),
         openai_model=_get_env("OPENAI_MODEL", default="gpt-4o-mini"),
         notion_api_key=get_secret("NOTION_API_KEY_PARAM_NAME"),
         notion_db_id=_get_env("NOTION_DB_ID"),
