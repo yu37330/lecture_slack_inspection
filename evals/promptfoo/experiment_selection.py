@@ -57,6 +57,8 @@ def build_plan(source, split_dir, baseline_raw, model, region, *,
                evidence_kind, max_cost_usd=None, max_p95_sec=None):
     """診断の根拠から候補族・比較条件を固定する。実行仕様は後で具体化する。"""
     require(evidence_kind in ("synthetic", "declared_live"), "explicit evidence kind required")
+    require(evidence_kind != "declared_live" or json.loads(baseline_raw).get("synthetic") is not True,
+            "synthetic baseline cannot be declared live")
     require(all(isinstance(x, str) and x.strip() for x in (model, region)), "model/region required")
     require(valid_cap(max_cost_usd) and valid_cap(max_p95_sec), "invalid resource cap")
     all_cases, dev, manifest = fixed_dev(source, split_dir)
@@ -172,6 +174,8 @@ def select_candidates(source, split_dir, baseline_raw, plan, candidate_raws, *, 
             continue
         raw = baseline_raw if cid == BASELINE else candidate_raws[cid]
         try:
+            require(plan["evidence_kind"] != "declared_live" or json.loads(raw).get("synthetic") is not True,
+                    "synthetic receipt cannot be declared live")
             record = base if cid == BASELINE else _measurement(
                 dev, items_from(raw), plan["model"], plan["region"])
             fail, hold = _quality(base, record)
