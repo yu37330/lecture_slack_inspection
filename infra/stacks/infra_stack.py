@@ -2,6 +2,9 @@ from aws_cdk import (
     Stack,
     CfnParameter,
     CfnOutput,
+    CfnCondition,
+    Fn,
+    Aws,
     Duration,
     aws_apigateway as apigw,
     aws_lambda as _lambda,
@@ -145,9 +148,36 @@ class InfraStack(Stack):
             "DetectionMode",
             type="String",
             default="auto",
-            allowed_values=["auto", "llm_score", "decisions", "luna"],
-            description="Violation detection mode (auto, llm_score, decisions, luna; auto resolves to llm_score if OPENAI_MODEL is gpt-4o-mini, otherwise decisions).",
+            allowed_values=["auto", "llm_score", "decisions", "luna", "bedrock"],
+            description="Violation detection mode. Select bedrock for the course AWS environment.",
         )
+
+        bedrock_model = CfnParameter(
+            self, "BedrockModelId", type="String",
+            default="amazon.nova-micro-v1:0",
+            allowed_values=["amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0"],
+            description="In-region foundation model for Bedrock Converse.",
+        )
+        bedrock_mode = CfnCondition(
+            self, "UseBedrock",
+            expression=Fn.condition_equals(detection_mode.value_as_string, "bedrock"),
+        )
+        legacy_mode = CfnCondition(
+            self, "UseLegacyOpenAI",
+            expression=Fn.condition_not(Fn.condition_equals(detection_mode.value_as_string, "bedrock")),
+        )
+        enable_schedule = CfnParameter(
+            self, "EnableReminderSchedule", type="String", default="false",
+            allowed_values=["true", "false"],
+            description="Enable periodic reminders only after test workspace setup.",
+        )
+        schedule_enabled = CfnCondition(
+            self, "ReminderEnabled",
+            expression=Fn.condition_equals(enable_schedule.value_as_string, "true"),
+        )
+        # 旧GAS用の長期アクセスキーは講座の検証環境では作成しない。
+        # 従来のGAS連携を必要とする管理者のみ明示的に選択する。
+        legacy_gas = self.node.try_get_context("enableLegacyGasCaller") in (True, "true")
 
         min_severity_to_alert = CfnParameter(
             self,
@@ -205,6 +235,7 @@ class InfraStack(Stack):
                 "NOTION_WS_LIST_DB_ID": notion_ws_list_db_id.value_as_string,
                 "OPENAI_MODEL": openai_model.value_as_string,
                 "DETECTION_MODE": detection_mode.value_as_string,
+                "BEDROCK_MODEL_ID": bedrock_model.value_as_string,
                 "MIN_SEVERITY_TO_ALERT": min_severity_to_alert.value_as_string,
                 "USE_MOCK_OPENAI": "false",
             },
@@ -307,6 +338,10 @@ class InfraStack(Stack):
                 Duration.minutes(remind_schedule_minutes.value_as_number)
             ),
             description="Trigger Lambda D (app_remind) periodically",
+            enabled=False,
+        )
+        remind_rule.node.default_child.add_property_override(
+            "State", Fn.condition_if(schedule_enabled.logical_id, "ENABLED", "DISABLED"),
         )
         remind_rule.add_target(targets.LambdaFunction(lambda_d))
 
@@ -329,7 +364,9 @@ class InfraStack(Stack):
                 "NOTION_API_KEY_PARAM_NAME": notion_api_key_param_name.value_as_string,
                 "NOTION_DB_ID": notion_db_id.value_as_string,
                 "NOTION_ARTICLES_DB_ID": notion_articles_db_id.value_as_string,
+                "OPENAI_MODEL": openai_model.value_as_string,
                 "DETECTION_MODE": detection_mode.value_as_string,
+                "BEDROCK_MODEL_ID": bedrock_model.value_as_string,
                 "USE_MOCK_OPENAI": "false",
                 "BATCH_MAX_MESSAGES_PER_INVOKE": "2000",
                 "BATCH_SLEEP_MS": "100",
@@ -377,7 +414,6 @@ class InfraStack(Stack):
             resources=[
                 installation_param_arn,
                 get_param_arn(slack_signing_secret_param_name.value_as_string),
-                get_param_arn(openai_api_key_param_name.value_as_string),
                 get_param_arn(notion_api_key_param_name.value_as_string),
             ],
         )
@@ -386,6 +422,23 @@ class InfraStack(Stack):
         lambda_b.add_to_role_policy(runtime_policy)
         lambda_d.add_to_role_policy(runtime_policy)
         lambda_e.add_to_role_policy(runtime_policy)
+
+        # Converseの非ストリーミング推論に必要な権限だけをA/Eへ付与。
+        # デプロイ先のリージョン・選択した単一の基盤モデルに限定する。
+        # inference-profileや他リージョンへの迂回権限は追加しない。
+        model_arn = f"arn:{Aws.PARTITION}:bedrock:{Aws.REGION}::foundation-model/{bedrock_model.value_as_string}"
+        invoke_policy = iam.Policy(self, "BedrockInvokePolicy",
+            statements=[iam.PolicyStatement(actions=["bedrock:InvokeModel"], resources=[model_arn])])
+        invoke_policy.attach_to_role(lambda_a.role)
+        invoke_policy.attach_to_role(lambda_e.role)
+        invoke_policy.node.default_child.cfn_options.condition = bedrock_mode
+
+        openai_policy = iam.Policy(self, "LegacyOpenAISecretPolicy",
+            statements=[iam.PolicyStatement(actions=["ssm:GetParameter"],
+                resources=[get_param_arn(openai_api_key_param_name.value_as_string)])])
+        openai_policy.attach_to_role(lambda_a.role)
+        openai_policy.attach_to_role(lambda_e.role)
+        openai_policy.node.default_child.cfn_options.condition = legacy_mode
 
         oauth_policy = iam.PolicyStatement(
             actions=["ssm:GetParameter", "ssm:PutParameter"],
@@ -426,15 +479,16 @@ class InfraStack(Stack):
         # APIメソッド1つに限定する。SecretAccessKeyはCfnOutputに出さず、
         # 払い出し直後にAWSコンソール/CLIで一度だけ確認してGASのScript
         # Propertiesへ転記する運用とする(コードやOutputに平文で残さない)。
-        gas_caller_user = iam.User(
-            self,
-            "OAuthAllowlistGasCallerUser",
-        )
-        gas_caller_access_key = iam.CfnAccessKey(
-            self,
-            "OAuthAllowlistGasCallerAccessKey",
-            user_name=gas_caller_user.user_name,
-        )
+        if legacy_gas:
+            gas_caller_user = iam.User(
+                self,
+                "OAuthAllowlistGasCallerUser",
+            )
+            gas_caller_access_key = iam.CfnAccessKey(
+                self,
+                "OAuthAllowlistGasCallerAccessKey",
+                user_name=gas_caller_user.user_name,
+            )
 
         # -----------------------------
         # 8. API Gateway (Slack エンドポイント)
@@ -510,12 +564,13 @@ class InfraStack(Stack):
             )
         )
 
-        gas_caller_user.add_to_policy(
-            iam.PolicyStatement(
-                actions=["execute-api:Invoke"],
-                resources=[oauth_allowlist_method.method_arn],
+        if legacy_gas:
+            gas_caller_user.add_to_policy(
+                iam.PolicyStatement(
+                    actions=["execute-api:Invoke"],
+                    resources=[oauth_allowlist_method.method_arn],
+                )
             )
-        )
 
         # -----------------------------
         # 9. Outputs
@@ -565,11 +620,12 @@ class InfraStack(Stack):
         # SecretAccessKeyはCfnOutputに出さない(スタック情報に平文で残ってしまうため)。
         # AccessKeyIdだけを出力し、SecretAccessKeyはデプロイ直後にAWSコンソール/CLIで
         # 一度だけ確認してGASのScript Propertiesへ手動転記する。
-        CfnOutput(
-            self,
-            "OAuthAllowlistGasCallerAccessKeyId",
-            value=gas_caller_access_key.ref,
-            description="AccessKeyId for GAS to call /admin/oauth-allowlist with SigV4. "
-                         "SecretAccessKey is intentionally not output here; retrieve it once "
-                         "from the AWS Console/CLI right after deploy.",
-        )
+        if legacy_gas:
+            CfnOutput(
+                self,
+                "OAuthAllowlistGasCallerAccessKeyId",
+                value=gas_caller_access_key.ref,
+                description="AccessKeyId for GAS to call /admin/oauth-allowlist with SigV4. "
+                             "SecretAccessKey is intentionally not output here; retrieve it once "
+                             "from the AWS Console/CLI right after deploy.",
+            )
