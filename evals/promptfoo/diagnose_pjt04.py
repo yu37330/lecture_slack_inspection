@@ -108,7 +108,8 @@ def diagnose(dev, items, model, region):
     check = validate_run(dev, items, model, region)
     if not check["integrity_pass"]:
         raise ValueError("development receipt integrity failed")
-    outputs = {item["vars"]["id"]: item["response"]["output"] for item in items}
+    outputs = {item["vars"]["id"]: (item.get("response") or {}).get("output")
+               for item in items}
     rows = []
     for case in dev:
         ref = case["vars"]
