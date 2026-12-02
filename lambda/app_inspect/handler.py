@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from typing import Any, Callable
 
 from openai import OpenAI
@@ -11,6 +12,7 @@ from common.notion_client import NotionClient
 from common.observability import Timer, build_context, emit_metric, log_error, log_info
 
 from .components.slack_event_parser import parse_slack_message_event
+from .services.bedrock_client import BedrockChatClient, DEFAULT_MODEL
 from .services.config import load_config, load_signing_secret
 from .services.inspection_flow import handle_edited_message, handle_new_message
 from .services.moderation import run_moderation
@@ -64,12 +66,17 @@ def _build_moderation_executor(
             except Exception as e:
                 log_error(context, action="fetch_local_rules", error=e)
 
-            openai_client = OpenAI(api_key=cfg.openai_api_key)
+            if os.getenv("DETECTION_MODE", "").strip().lower() == "bedrock":
+                client = BedrockChatClient.from_environment()
+                model = os.getenv("BEDROCK_MODEL_ID") or DEFAULT_MODEL
+            else:
+                client = OpenAI(api_key=cfg.openai_api_key)
+                model = cfg.openai_model
             log_info(context, action="info_text", text=text[:20]) # 違反対象のメッセージ最初の20文字を記録
             
             result = run_moderation(
-                openai_client,
-                cfg.openai_model,
+                client,
+                model,
                 text,
                 extra_articles=extra_articles,
             )

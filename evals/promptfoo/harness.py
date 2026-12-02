@@ -17,6 +17,8 @@ provider.py（promptfoo のプロバイダー）から使う。本番のコー�
 from __future__ import annotations
 
 import os
+import json
+import math
 import subprocess
 import sys
 import threading
@@ -31,8 +33,9 @@ import requests  # noqa: E402
 from openai import OpenAI  # noqa: E402
 
 import app_inspect.services.violation_detector as vd  # noqa: E402
+from app_inspect.services.bedrock_client import BedrockChatClient, DEFAULT_MODEL  # noqa: E402
 
-MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini"}
+MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini", "bedrock": DEFAULT_MODEL}
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0
@@ -136,7 +139,7 @@ def _head_prompt(filename: str, default: str = "") -> str:
     if filename not in _head_cache:
         r = subprocess.run(
             ["git", "-C", str(REPO), "show", f"HEAD:lambda/app_inspect/services/data/prompts/{filename}"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8")
         _head_cache[filename] = r.stdout if r.returncode == 0 else ""
     return _head_cache[filename] or _orig_load_prompt(filename, default)
 
@@ -184,10 +187,79 @@ def cost_of(calls: list[dict]) -> float:
     return total
 
 
+
+def bedrock_cost(calls: list[dict]) -> float | None:
+    """明示されたリージョン・モデル単価のみ使用。不明な費用をゼロとしない。
+
+    BEDROCK_PRICES_JSON: {"region":{"model_id":{"in":価格,"out":価格}}}
+    単位 USD/100万token。キャッシュ利用時の費用は今回のB0では未評価。
+    """
+    try:
+        rates = json.loads(os.getenv("BEDROCK_PRICES_JSON", "{}"))
+        if not calls:
+            return None
+        total = 0.0
+        for call in calls:
+            if not call.get("usage_known") or call.get("cached") or call.get("cache_write"):
+                return None
+            rate = rates[call["region"]][call["model"]]
+            for key in ("in", "out"):
+                unit = rate[key]
+                if type(unit) not in (int, float) or not math.isfinite(unit) or unit < 0:
+                    return None
+                total += call[key] * unit / 1e6
+        return round(total, 9)
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return None
+
+
+def _detect_bedrock(text: str, model: str, retries: int, prompts_from_head: bool) -> dict:
+    # OpenAIクライアント・キーを使わない。全試行を記録する。
+    calls: list[dict] = []
+    start = time.monotonic()
+    result = None
+    last_err = None
+    attempts = 0
+    try:
+        vd._load_prompt = _head_prompt if prompts_from_head else _orig_load_prompt
+        client = BedrockChatClient.from_environment(observer=calls.append)
+        for attempt in range(retries + 1):
+            attempts = attempt + 1
+            try:
+                det = vd.ViolationDetector(openai_client=client, judge_model=model, detection_mode="bedrock")
+                candidate = det.detect(text)
+                if candidate.reason.startswith(ERROR_PREFIX):
+                    last_err = candidate.reason[:300]
+                    continue
+                result = candidate
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = "Bedrock evaluation exception: " + type(exc).__name__
+    except Exception as exc:
+        last_err = "Bedrock client initialization failed: " + type(exc).__name__
+    cost = bedrock_cost(calls)
+    # 条文選択が失敗して既存の先頭候補へフォールバックした場合も、
+    # 呼出しの異常を隠さず原票に残す。二値判定とは分けて評価する。
+    failed_calls = sum(c.get("status") != "ok" for c in calls)
+    return {
+        "error": last_err, "is_violation": result.is_violation if result else None,
+        "article_id": result.article_id if result else None,
+        "confidence": result.confidence if result else None,
+        "method": result.method if result else None,
+        "latency_sec": round(time.monotonic() - start, 3),
+        "attempts": attempts, "p_warn": None, "article_top3": None,
+        "calls": calls, "cost_usd": cost, "failed_calls": failed_calls,
+        "usage_complete": bool(calls) and all(c.get("usage_known") for c in calls),
+    }
+
+
 def detect(text: str, mode: str = "decisions", model: str | None = None, retries: int = 2,
            prompts_from_head: bool = False) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
+    if mode == "bedrock":
+        return _detect_bedrock(text, model, retries, prompts_from_head)
     client = get_client(prompts_from_head)
     last_err = ""
     calls: list = []

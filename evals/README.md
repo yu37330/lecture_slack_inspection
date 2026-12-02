@@ -145,3 +145,42 @@ npx promptfoo view
 - 評価に使う API キーは開発用のものにする（本番用のキーを使わない）
 - このデータセットに合わせて判定方針を調整しすぎると、未知の投稿での精度が下がる（過学習）。データを開発用と評価用に分ける、別の投稿を足して確かめる、などをする
 - プロンプトは作業ツリーの版を読む（書き換えた改善がそのまま評価される）。commit 済みの版で評価したいときは、`promptfooconfig.yml` の `config` に `prompts_from_head: true` を書く（このリポジトリでは、作業ツリーの `judge_violation.txt` が壊れていることがある。ISS-22）
+
+
+## PJT04: Bedrock版ベースライン（経路B）
+
+既存の判定プロンプト・全条文・warn/safe判定・候補条文選択を維持し、OpenAI接続のみをBedrock Converseへ移植しました。Nova初代のネイティブ構造化出力には依存せず、JSON Schemaを出力指示に付加してローカル検証します。温度0、最大出力1024 tokens、SDKの暗黙再試行なし。評価harnessは初回を含め最大3試行し、全呼出しの使用量・所要時間・失敗を記録します。モデル自身の出力を確率とみなさず、既存経路Bのconfidence値は固定値のままです。
+
+### 実行条件
+
+- 発注者から付与された講座用AWSアカウント・リージョン・モデル権限のみ使用する。個人や勤務先のAWS環境を暗黙に使用しない。
+- `BEDROCK_EVAL_MODEL_ID` に許可されたモデルIDまたは推論プロファイルを指定。リージョンとSDK認証チェーンを実行前に確認する。OpenAI APIキーは不要。
+- 最初に少数のsmoke評価を行い、正常なJSON、使用量、エラー数を確認してから全件を実行する。
+- モデル別に別ファイルへ出力する。既存集計器は複数providerを同一runに混ぜる想定ではないため、MicroとLiteを1回の設定に並べない。
+- データ、変換結果、評価生出力はGit管理外に置く。Promptfooの外部共有機能は使用しない。
+- 費用は、検証済みの実行リージョン・モデルのオンデマンド単価（USD/100万トークン）を `BEDROCK_PRICES_JSON` に設定した場合のみ計算する。形式は `{"region":{"model_id":{"in":数値,"out":数値}}}`。単価が不明、トークン情報欠損、キャッシュ使用時はnull（未確定）で記録する。金額を0で補完しない。
+
+### 評価コマンド例（Bash）
+
+以下は講座の権限・モデル利用条件確認後に実行する例。モデルIDは許可された値に置き換えること。
+
+```bash
+cd evals/promptfoo
+export PROMPTFOO_PYTHON="$PWD/../.venv/bin/python"
+export PROMPTFOO_DISABLE_TELEMETRY=1
+export AWS_PROFILE="<講座用profile>"
+export AWS_DEFAULT_REGION="<許可リージョン>"
+export BEDROCK_EVAL_MODEL_ID="amazon.nova-micro-v1:0"
+npx promptfoo eval -c promptfooconfig.bedrock.yml --no-cache --max-concurrency 1 --filter-first-n 5 -o output/bedrock-micro-smoke.json
+# smoke正常・利用枠確認後のみ、全件実行
+npx promptfoo eval -c promptfooconfig.bedrock.yml --no-cache --max-concurrency 1 -o output/bedrock-micro-b0.json
+../.venv/bin/python summarize.py output/bedrock-micro-b0.json --csv output/bedrock-micro-b0.csv
+export BEDROCK_EVAL_MODEL_ID="amazon.nova-lite-v1:0"
+# Liteも少数smoke・権限確認後に全件比較
+```
+
+Windowsでは環境変数をPowerShellの `$env:変数名 = "値"` で設定し、Pythonパスを `../.venv/Scripts/python.exe` とする。
+
+### アプリ実装と残課題
+
+`DETECTION_MODE=bedrock`、`BEDROCK_MODEL_ID` によりSlack監視Lambdaの実装を切り替える。既定モードは変更していない。CDKパラメータ・IAM権限・Lambdaタイムアウト・実環境へのデプロイは別途確認が必要であり、この移植時点では実デプロイしない。既存の条文選択フォールバックはベースラインのため維持し、その失敗は評価原票に残す。判定不能時の通知・再試行設計と本番耐障害性は後続の改善対象とする。模擬テストの合格は実モデル精度の証明ではない。
