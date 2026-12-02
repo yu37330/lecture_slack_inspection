@@ -213,7 +213,8 @@ def bedrock_cost(calls: list[dict]) -> float | None:
         return None
 
 
-def _detect_bedrock(text: str, model: str, retries: int, prompts_from_head: bool) -> dict:
+def _detect_bedrock(text: str, model: str, retries: int, prompts_from_head: bool, *,
+                    prompt_loader=None, client_factory=None) -> dict:
     # OpenAIクライアント・キーを使わない。全試行を記録する。
     calls: list[dict] = []
     start = time.monotonic()
@@ -221,12 +222,16 @@ def _detect_bedrock(text: str, model: str, retries: int, prompts_from_head: bool
     last_err = None
     attempts = 0
     try:
-        vd._load_prompt = _head_prompt if prompts_from_head else _orig_load_prompt
-        client = BedrockChatClient.from_environment(observer=calls.append)
+        if prompt_loader is None:
+            vd._load_prompt = _head_prompt if prompts_from_head else _orig_load_prompt
+        factory = client_factory or BedrockChatClient.from_environment
+        client = factory(observer=calls.append)
         for attempt in range(retries + 1):
             attempts = attempt + 1
             try:
-                det = vd.ViolationDetector(openai_client=client, judge_model=model, detection_mode="bedrock")
+                options = {"prompt_loader": prompt_loader} if prompt_loader is not None else {}
+                det = vd.ViolationDetector(openai_client=client, judge_model=model,
+                                           detection_mode="bedrock", **options)
                 candidate = det.detect(text)
                 if candidate.reason.startswith(ERROR_PREFIX):
                     last_err = candidate.reason[:300]
