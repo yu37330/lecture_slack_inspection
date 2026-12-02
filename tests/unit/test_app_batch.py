@@ -129,3 +129,45 @@ def test_moderate_passes_model_to_run_moderation(mocker):
         "gpt-5.1-mini",
         "sample",
     )
+
+
+@pytest.mark.parametrize("model_id", ["amazon.nova-micro-v1:0", "amazon.nova-lite-v1:0"])
+def test_bedrock_batch_model(monkeypatch, model_id):
+    monkeypatch.setenv("DETECTION_MODE", "bedrock")
+    monkeypatch.setenv("BEDROCK_MODEL_ID", model_id)
+    cfg = MagicMock()
+    cfg.use_mock_openai = False
+    client = MagicMock()
+    with patch("app_batch.handler.run_moderation", return_value=MagicMock(is_violation=False)) as judge:
+        _moderate(cfg, client, "fictional")
+    judge.assert_called_once_with(client, model_id, "fictional")
+
+
+def test_bedrock_batch_config_skips_openai(monkeypatch):
+    from app_batch.services.config import load_config
+    monkeypatch.setenv("DETECTION_MODE", "bedrock")
+    with patch("app_batch.services.config.get_parameter_by_name", return_value="mock-token"), \
+         patch("app_batch.services.config.get_secret", return_value="mock-notion") as secret:
+        cfg = load_config("T1")
+    assert cfg.openai_api_key == ""
+    secret.assert_called_once_with("NOTION_API_KEY_PARAM_NAME")
+
+
+def test_bedrock_batch_handler_uses_bedrock_client(monkeypatch):
+    from app_batch.handler import lambda_handler
+    monkeypatch.setenv("DETECTION_MODE", "bedrock")
+    monkeypatch.setenv("BEDROCK_MODEL_ID", "amazon.nova-lite-v1:0")
+    cfg = SimpleNamespace(use_mock_openai=False, max_messages_per_invoke=1, sleep_ms=0,
+                          slack_bot_token="mock", openai_api_key="", openai_model="legacy")
+    client = MagicMock()
+    with patch("app_batch.handler.load_config", return_value=cfg), \
+         patch("app_batch.handler.WebClient"), \
+         patch("app_batch.handler.BedrockChatClient.from_environment", return_value=client) as bedrock, \
+         patch("app_batch.handler.OpenAI") as openai, \
+         patch("app_batch.handler.iter_channel_messages", return_value=iter([{"text":"fictional","ts":"1.0"}])), \
+         patch("app_batch.handler.run_moderation", return_value=MagicMock(is_violation=False)) as judge:
+        result = lambda_handler({"team_id":"T1", "channel_id":"C1", "dry_run":True}, _fake_aws_context())
+    assert result["ok"] is True and result["scanned"] == 1
+    bedrock.assert_called_once_with()
+    openai.assert_not_called()
+    judge.assert_called_once_with(client, "amazon.nova-lite-v1:0", "fictional")

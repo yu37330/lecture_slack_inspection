@@ -3,6 +3,7 @@
 CloudShell から `aws lambda invoke` で起動する。
 詳細: AIE09BOT_experiments/docs/batch_scan_plan.md
 """
+import os
 import time
 from typing import Any, Optional
 from slack_sdk import WebClient
@@ -10,6 +11,7 @@ from openai import OpenAI
 
 from common.observability import build_context, log_info, log_error, emit_metric, Timer
 from common.notion_client import NotionClient
+from app_inspect.services.bedrock_client import BedrockChatClient, DEFAULT_MODEL
 from app_inspect.services.moderation import run_moderation
 from app_inspect.services.models import severity_rank, ModerationResult
 from .services.config import load_config
@@ -35,7 +37,12 @@ def lambda_handler(event: dict, context: Any) -> dict:
 
         cfg = load_config(team_id)
         slack = WebClient(token=cfg.slack_bot_token)
-        openai_client = None if cfg.use_mock_openai else OpenAI(api_key=cfg.openai_api_key)
+        if cfg.use_mock_openai:
+            model_client = None
+        elif os.getenv("DETECTION_MODE", "").strip().lower() == "bedrock":
+            model_client = BedrockChatClient.from_environment()
+        else:
+            model_client = OpenAI(api_key=cfg.openai_api_key)
         notion = NotionClient(cfg.notion_api_key, cfg.notion_db_id, cfg.notion_articles_db_id) if not dry_run else None
 
         scanned = 0
@@ -55,7 +62,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             if not text:
                 continue
 
-            result = _moderate(cfg, openai_client, text)
+            result = _moderate(cfg, model_client, text)
             if result.is_violation is None:
                 unresolved.append(msg.get("ts"))
                 log_info(ctx, action="moderation_unresolved", result="unresolved",
@@ -126,7 +133,8 @@ def _moderate(cfg, openai_client, text: str) -> ModerationResult:
         )
     result = run_moderation(
         openai_client,
-        cfg.openai_model,
+        (os.getenv("BEDROCK_MODEL_ID") or DEFAULT_MODEL
+         if os.getenv("DETECTION_MODE", "").strip().lower() == "bedrock" else cfg.openai_model),
         text,
     )
     if result.is_violation:
