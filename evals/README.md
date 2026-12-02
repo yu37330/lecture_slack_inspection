@@ -4,7 +4,7 @@
 プロンプトだけを評価するのではなく、本番と同じ 2 段の判定（Decisions API → 条文の選択、失敗時の予備経路）を通すので、評価の結果がそのまま本番の判定の精度になります。
 
 - 対象の方式: `decisions`（新方式・本番）、`luna`（予備経路だけ）、`llm_score`（旧方式）。新しい方式（例: Amazon Bedrock）を `ViolationDetector` に足せば、同じ評価をそのまま流せます（下の「新しい方式を評価する」）
-- データ: 発注書 PJT04 の評価用データセット（架空の投稿 258 件。6 言語の対訳と言語混在）。**リポジトリには置きません**
+- データ: 発注書 PJT04 の評価用データセット（架空の投稿 354 件。6 言語の対訳と言語混在）。**リポジトリには置きません**
 
 ---
 
@@ -27,7 +27,7 @@
 
 あわせて、間違えた投稿の id ごとに、警告の確率（P(warn)）と条文の候補の上位 3 つを出します。新方式は「違反なし」と判定すると条文を付けない（`article_id` が `null`）ので、取りこぼしの分析には Decisions API の条文の候補を使います。
 
-件数が少ない（言語ごとに 42 件、警告すべきは 22 件前後）ので、**率と件数を必ず並べて**報告してください（1 件で率が約 0.045 動きます）。
+件数が少ない（6 言語それぞれ 58 件、警告すべきは各 25 件）ので、**率と件数を必ず並べて**報告してください（見逃し 1 件で再現率が 4 ポイント動きます）。
 
 単価（USD / 100 万トークン）は `docs/research/20261013_detection_model_migration.md` の 6.2 の値です（`promptfoo/harness.py` の `PRICES`）。
 
@@ -61,7 +61,7 @@ evals/
 cd evals && npm install && cd ..
 
 # 2. Python（判定のコードの依存。uv の例。venv と pip でもよい）
-uv venv --python 3.13 evals/.venv
+uv venv --python 3.12 evals/.venv
 uv pip install --python evals/.venv/bin/python -r lambda/requirements.txt pyyaml
 
 # 3. OpenAI の API キー（環境変数）。本番用のキーは使わない
@@ -72,12 +72,14 @@ API キーは環境変数 `OPENAI_API_KEY` から読みます（無ければ、�
 
 ### データセット
 
+配布版の CSV と JSONL は同じ 354 件（警告対象 153 件・警告不要 201 件）です。追加 JSON の 16 件は今回確認した配布版にすでに含まれるため、重複して追加しないでください。開発・独立評価用に分ける場合は `scenario_id` 単位で対訳を同一グループに保持します。データと変換結果は Git 管理外に置きます。
+
 配布されたデータセット（`eval_posts.csv` または `eval_posts.jsonl`）を手元に置き、テストケースに変換します。条文の ID が `lambda/common/data/articles.json` に無いと止まります。
 
 ```bash
 cd evals/promptfoo
 ../.venv/bin/python load_dataset.py <データセットのパス>/eval_posts.jsonl
-# → datasets/testcases.yaml（258 件）
+# → datasets/testcases.yaml（354 件）
 ```
 
 ---
@@ -103,7 +105,7 @@ npx promptfoo eval --filter-first-n 5 --no-cache -o output/smoke.json
 - 同時に判定する数は `promptfooconfig.yml` の `workers`（既定 4）。スロットリング（429）が多いときは下げる
 - 方式を替えるときは `promptfooconfig.yml` の `config.mode`（と `model`）を変える。複数の方式を並べて比べるなら、`providers` に `label` を変えて並べる
 - `--share` は使わない（結果に投稿の本文が入るため、外部に送らない）
-- 費用の目安: 新方式で 258 件 × 1 回あたり約 0.14 ドル
+- 費用は実行時のモデル、トークン数、再試行回数、適用単価により変わります。集計時には実測使用量と単価を記録してください。
 
 ### 結果の見方
 
