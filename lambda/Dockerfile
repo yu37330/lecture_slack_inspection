@@ -2,7 +2,7 @@ FROM public.ecr.aws/lambda/python:3.12
 
 # requirements.txt をコピーしてインストール
 COPY requirements.txt ${LAMBDA_TASK_ROOT}
-RUN pip install -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # ソースコードをコピー
 # (CDKのexclude設定により、必要なディレクトリだけがここに渡されます)
