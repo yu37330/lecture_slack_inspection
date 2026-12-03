@@ -59,7 +59,23 @@ docker run --rm --network none --entrypoint python pjt04-local:smoke -c 'from ap
 
 これは統合イメージのローカルimport検査。CDKが生成する6種類のexclude付きアセットのビルド検査、ECR登録、実Lambda動作を保証しない。実際のCDKアセットはsynthのassets manifestのディレクトリとハッシュを確認し、同様の個別検査を行う。秘密情報をマウントしない。実際の外部API呼出しはしない。
 
-## 4. デプロイ前の承認ゲート
+## 4. CloudShellでの単件Docker実ビルド検査
+
+AWS公式のDocker対応CloudShellを候補とする。東京の本人環境で `docker info`、`docker buildx version`、`df -h` を確認し、容量不足やデーモン障害の場合は停止する。既存コンテナ・キャッシュを一括削除しない。
+
+GitHubの検証済みmainを新規ディレクトリにcloneし、対象コミットを確認してから以下を実行する（Python 3.12以上、Git、Linux amd64 Dockerデーモンが必要）。
+
+```bash
+python3 infra/smoke_docker_image.py --app app_batch
+```
+
+Gitの固定HEADから必要な追跡済みファイルのみを一時ディレクトリに取り出し、Lambda E相当（app_batch、app_inspect、common）のローカルイメージを1本ビルドする。作業コピーの未追跡ファイルや変更を使用しない。Lambdaの対応アーキテクチャを指定し、`--provenance=false` と `--load` を使用する。コンテナ内でネットワークを無効にして、ダミー認証でハンドラのimportだけを検証する。AWS API、Slack、Notionへの接続やハンドラ実呼出しは行わない。
+
+成功時はJSONの `docker_build_verified=true`、`container_import_verified=true` を確認する。これは単一イメージのビルド/import確認であり、CDKのpublish、ECR push、AWS Lambda実行を保証しない。別のappを指定すれば残りのイメージも1本ずつ検証できる。検証用の固有イメージタグだけを削除し、共有キャッシュのpruneは行わない。ビルドキャッシュは残る可能性がある。容量が不足する場合は処理を停止する。
+
+参考: https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-aws-cloudshell.html
+
+## 5. デプロイ前の承認ゲート
 
 - 運営が認めるCDK bootstrap実行主体・CloudFormation実行ポリシー・permissions boundary・費用枠を確定。
 - 標準bootstrapのAdministratorAccessは使わない。承認されたmanaged policy ARNまたは講座指定テンプレートに従う。
