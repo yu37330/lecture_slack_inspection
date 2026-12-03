@@ -115,9 +115,29 @@ npx aws-cdk@2 synth -c includeUnresolvedLedger=true
 
 台帳は初期構成では生成しない。選択時はオンデマンド課金のテーブル1本、AWS所有鍵による保存時暗号化、Retainを使用する。未解決の識別子は自動期限切れにしないため、講座のデータ保持条件を確認し、検証終了後に権限を持つ担当者が削除する。スタック削除だけではテーブルは消えない。
 
-Lambda A/Eには当該テーブルの `dynamodb:PutItem` のみ追加する。読み取り・更新・削除・一覧権限は付与しない。レコードはチーム/チャンネル/投稿時刻・投稿版・処理経路、ハッシュID、PENDING状態、記録時刻のみ。本文、ユーザーID、推論出力、認証情報を保存しない。これらの識別子も非公開情報として扱う。
+Lambda A/Eには当該テーブルの `dynamodb:PutItem` のみ追加する。既定では読み取り・更新・削除・一覧権限を付与しない。単件プレビューを選択した場合に限りEへ当該テーブルのGetItemを追加する。レコードはチーム/チャンネル/投稿時刻・投稿版・処理経路、ハッシュID、PENDING状態、記録時刻のみ。本文、ユーザーID、推論出力、認証情報を保存しない。これらの識別子も非公開情報として扱う。
 
 `attribute_not_exists(record_id)` による条件付き書き込みで、同一経路・同一投稿版の再記録を上書きしない。編集版の識別子が欠ける場合は記録失敗とする。バッチのdry_runは台帳へ書かない。書込失敗は正常判定にせず、メトリクス・応答で区別する。Slack再送回避の既存ACK200方針は維持するため、台帳障害時の耐久保存は保証できない。実際の投稿再取得、再判定、状態遷移、通知側の冪等性、初期化・外部連携障害の記録は後続。異なる処理経路間での重複排除は行わない。
+
+### バッチ未解決レコードの単件再判定プレビュー
+
+```bash
+npx aws-cdk@2 synth -c includeUnresolvedLedger=true -c includeUnresolvedPreview=true
+```
+
+初期状態ではプレビューも無効。台帳を選択しない場合のプレビュー選択はエラーになる。プレビュー選択時だけLambda Eに当該テーブルの `dynamodb:GetItem` を追加する。Scan、UpdateItem、DeleteItem、他テーブルへのアクセスは付与しない。
+
+運営の許可済み検証環境にデプロイし、Bedrock実推論が可能になった後、Lambda Eに本人が明示的に指定する台帳のレコードID（64桁のSHA-256）1件を以下の形式で渡す。実行権限は従来のLambda E呼出主体に限定し、公開APIは増設しない。
+
+```json
+{"mode":"preview_unresolved","record_id":"<実際の64桁レコードID>"}
+```
+
+台帳を強い整合性のGetItemで読み、PENDING状態とレコードのハッシュを照合する。今回はバッチ由来のレコードのみ対象。リアルタイム監視はワークスペース固有ルールを使うため、同じ文脈が保証できず `HOLD_NON_BATCH` とする。ワークスペースを認証照合した上でSlack履歴から対象時刻を指定して1件取得し、投稿版を判定前後で照合する。別投稿・版不明・編集・取得不能は採用しない。スレッド返信など履歴APIで取得できない投稿は未確認扱い（削除確定ではない）。判定結果は現在のモデル・共通条文で再評価した参考値であり、当時のモデルやプロンプトとの完全一致は保証しない。
+
+結果は `VERDICT_PREVIEW`、`STALE`、`UNAVAILABLE`、`UNRESOLVED` 等の状態と判定値のみ。投稿本文・ID・推論理由・生の例外は応答に含めない。台帳はPENDINGのまま維持し、通知・Notion更新・自動再処理・既存の違反解除は行わない。再判定の同時実行や繰返し呼出による推論重複は今回防止しない。Slackは判定前後に照合するが、後続編集との原子的な排他は保証しない。
+
+参考: [Slack conversations.history](https://docs.slack.dev/reference/methods/conversations.history/)、[DynamoDB GetItem](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_GetItem.html)。
 
 ### デプロイ前のオフライン検査
 
@@ -148,6 +168,10 @@ aws ssm get-parameter --name /cdk-bootstrap/hnb659fds/version --region "$REGION"
 
 一覧・参照操作の成功は作成権限を意味しない。講座で許可されたbootstrap、デプロイ実行ロール、IAM、アセット保存先、費用枠を確認するまで `cdk bootstrap` / `cdk deploy` を実行しない。共有環境・既存スタックに対して勝手に更新しない。秘密情報をGitHub、評価原票、チャット、CloudFormation出力へ記録しない。Slack/Notion連携は自分の検証環境のみ。
 
+東京のNova Micro/Liteは利用可否APIでAUTHORIZED/AVAILABLEを確認済み。東京Nova Microへの最小Converse試験はアカウント確認中のAccessDeniedExceptionで拒否されたため、推論を停止した。運営による解消確認まで再試行・別リージョンでの迂回は行わない。
+
 Lambda Aの既存30秒タイムアウトと同期イベント処理は今回維持した。推論時間・Slackの応答期限・未解決の耐久保存/再処理は別途検証する。実測ベースラインと実環境のE2Eは未実施。
 
 CloudFormation実行権限とbootstrapの分離は [権限設計レビュー案](deployment-permission-plan.md) を参照。これは運営確認用であり、付与・デプロイ済みのポリシーではない。
+
+Dockerと東京デプロイの事前確認は [構築準備手順](deployment-runbook.md) を参照。
