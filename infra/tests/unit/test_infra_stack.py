@@ -300,3 +300,40 @@ def test_ledger_write_role_scope(ledger_template):
 def test_invalid_ledger_option():
     with pytest.raises(ValueError,match="includeUnresolvedLedger must be true or false"):
         _make_template({"includeUnresolvedLedger":"yes"})
+
+
+def test_preview_requires_ledger():
+    with pytest.raises(ValueError, match="requires includeUnresolvedLedger"):
+        _make_template({"includeUnresolvedPreview":"true"})
+
+
+def test_preview_default_disabled(ledger_template):
+    for _,fn in business_functions(ledger_template).values():
+        assert "ENABLE_UNRESOLVED_PREVIEW" not in fn["Properties"]["Environment"]["Variables"]
+
+
+def test_preview_read_permission_only_batch():
+    t=_make_template({"includeUnresolvedLedger":"true","includeUnresolvedPreview":"true"})
+    table_id=next(iter(resources(t,"AWS::DynamoDB::Table")))
+    fns=business_functions(t)
+    batch_role=fns["app_batch.handler.lambda_handler"][1]["Properties"]["Role"]["Fn::GetAtt"][0]
+    for command,(_,fn) in fns.items():
+        env=fn["Properties"]["Environment"]["Variables"]
+        if command=="app_batch.handler.lambda_handler":
+            assert env["ENABLE_UNRESOLVED_PREVIEW"]=="true"
+        else:
+            assert "ENABLE_UNRESOLVED_PREVIEW" not in env
+    get_roles=[]
+    for p in resources(t,"AWS::IAM::Policy").values():
+        for s in p["Properties"]["PolicyDocument"]["Statement"]:
+            actions=s["Action"] if isinstance(s["Action"],list) else [s["Action"]]
+            for action in actions:
+                if action.startswith("dynamodb:"):
+                    assert action in ("dynamodb:GetItem","dynamodb:PutItem")
+                    assert s["Resource"]=={"Fn::GetAtt":[table_id,"Arn"]}
+                    if action=="dynamodb:GetItem":
+                        get_roles.extend(r["Ref"] for r in p["Properties"]["Roles"])
+    assert get_roles==[batch_role]
+    assert not resources(t,"AWS::Events::Rule")
+    assert not resources(t,"AWS::Scheduler::Schedule")
+    assert not resources(t,"AWS::IAM::AccessKey")
