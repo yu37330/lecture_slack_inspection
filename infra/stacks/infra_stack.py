@@ -166,15 +166,15 @@ class InfraStack(Stack):
             self, "UseLegacyOpenAI",
             expression=Fn.condition_not(Fn.condition_equals(detection_mode.value_as_string, "bedrock")),
         )
-        enable_schedule = CfnParameter(
-            self, "EnableReminderSchedule", type="String", default="false",
-            allowed_values=["true", "false"],
-            description="Enable periodic reminders only after test workspace setup.",
-        )
-        schedule_enabled = CfnCondition(
-            self, "ReminderEnabled",
-            expression=Fn.condition_equals(enable_schedule.value_as_string, "true"),
-        )
+        # 講座環境ではEventBridgeの作成権限が未確認のため、既定でルール自体を生成しない。
+        # true指定時だけ従来の定期実行構成を復元する。実行の有効化は別パラメータで制御。
+        reminder_rule_option = self.node.try_get_context("includeReminderRule")
+        if reminder_rule_option is None or reminder_rule_option is False or reminder_rule_option == "false":
+            include_reminder_rule = False
+        elif reminder_rule_option is True or reminder_rule_option == "true":
+            include_reminder_rule = True
+        else:
+            raise ValueError("includeReminderRule must be true or false")
         # 旧GAS用の長期アクセスキーは講座の検証環境では作成しない。
         # 従来のGAS連携を必要とする管理者のみ明示的に選択する。
         legacy_gas = self.node.try_get_context("enableLegacyGasCaller") in (True, "true")
@@ -193,14 +193,6 @@ class InfraStack(Stack):
             type="Number",
             default=48,
             description="Hours after warning before marking as 48h_Over.",
-        )
-
-        remind_schedule_minutes = CfnParameter(
-            self,
-            "RemindScheduleMinutes",
-            type="Number",
-            default=5,
-            description="EventBridge schedule interval in minutes for Lambda D.",
         )
 
         # -----------------------------
@@ -330,20 +322,40 @@ class InfraStack(Stack):
             {"Command": ["app_remind.handler.lambda_handler"]},
         )
 
-        # EventBridge定期実行ルール
-        remind_rule = events.Rule(
-            self,
-            "RemindScheduleRule",
-            schedule=events.Schedule.rate(
-                Duration.minutes(remind_schedule_minutes.value_as_number)
-            ),
-            description="Trigger Lambda D (app_remind) periodically",
-            enabled=False,
-        )
-        remind_rule.node.default_child.add_property_override(
-            "State", Fn.condition_if(schedule_enabled.logical_id, "ENABLED", "DISABLED"),
-        )
-        remind_rule.add_target(targets.LambdaFunction(lambda_d))
+        # 定期実行は権限確認後の明示的なopt-in。ルール・ターゲット・呼出許可をまとめて省略する。
+        # Lambda D本体は維持し、承認された手動実行を可能にする。
+        if include_reminder_rule:
+            enable_schedule = CfnParameter(
+                self, "EnableReminderSchedule", type="String", default="false",
+                allowed_values=["true", "false"],
+                description="Enable periodic reminders only after test workspace setup.",
+            )
+            schedule_enabled = CfnCondition(
+                self, "ReminderEnabled",
+                expression=Fn.condition_equals(enable_schedule.value_as_string, "true"),
+            )
+            remind_schedule_minutes = CfnParameter(
+                self,
+                "RemindScheduleMinutes",
+                type="Number",
+                default=5,
+                description="EventBridge schedule interval in minutes for Lambda D.",
+            )
+
+            # EventBridge定期実行ルール
+            remind_rule = events.Rule(
+                self,
+                "RemindScheduleRule",
+                schedule=events.Schedule.rate(
+                    Duration.minutes(remind_schedule_minutes.value_as_number)
+                ),
+                description="Trigger Lambda D (app_remind) periodically",
+                enabled=False,
+            )
+            remind_rule.node.default_child.add_property_override(
+                "State", Fn.condition_if(schedule_enabled.logical_id, "ENABLED", "DISABLED"),
+            )
+            remind_rule.add_target(targets.LambdaFunction(lambda_d))
 
         # -----------------------------
         # 6.5 Lambda E: バッチスキャン (app_batch)
