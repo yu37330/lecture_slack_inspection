@@ -11,6 +11,7 @@ from openai import OpenAI
 
 from common.observability import build_context, log_info, log_error, emit_metric, Timer
 from common.notion_client import NotionClient
+from common.unresolved_ledger import record_unresolved
 from app_inspect.services.bedrock_client import BedrockChatClient, DEFAULT_MODEL
 from app_inspect.services.moderation import run_moderation
 from app_inspect.services.models import severity_rank, ModerationResult
@@ -49,6 +50,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         violations = 0
         duplicates = 0
         unresolved = []
+        ledger_failures = 0
         next_oldest: Optional[str] = None
 
         for msg in iter_channel_messages(slack, channel_id, oldest=oldest, latest=latest, sleep_ms=cfg.sleep_ms):
@@ -67,6 +69,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 unresolved.append(msg.get("ts"))
                 log_info(ctx, action="moderation_unresolved", result="unresolved",
                          team_id=team_id, channel_id=channel_id, message_ts=msg.get("ts"))
+                # dry_runは判定のみで外部ストレージへの書込みも行わない。
+                if not dry_run:
+                    edited = msg.get("edited")
+                    revision = edited.get("ts") if isinstance(edited, dict) else None
+                    state = record_unresolved(ctx, source="batch", team_id=team_id,
+                        channel_id=channel_id, message_ts=msg.get("ts"), revision_ts=revision)
+                    ledger_failures += int(state == "failed")
                 continue
             if not result.is_violation:
                 continue
@@ -103,6 +112,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         result = {
             "ok": not unresolved,
             "unresolved_count": len(unresolved),
+            "unresolved_ledger_failures": ledger_failures,
             "unresolved_message_ts": unresolved,
             "scanned": scanned,
             "violations": violations,
