@@ -177,8 +177,8 @@ def lambda_handler(event: dict, context: Any) -> dict:
             )
 
         emit_metric(context, "TotalLatencyMs", total_timer.ms(), unit="Milliseconds")
-        if response.get("body") == "moderation_unresolved":
-            write_health(SERVICE, "エラー", "moderation unresolved", notion_api_key=cfg.notion_api_key)
+        if response.get("body") in ("moderation_unresolved", "moderation_unresolved_ledger_failed"):
+            write_health(SERVICE, "エラー", response["body"], notion_api_key=cfg.notion_api_key)
         else:
             write_health(SERVICE, "正常", notion_api_key=cfg.notion_api_key)
         return response
