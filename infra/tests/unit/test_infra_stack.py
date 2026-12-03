@@ -248,3 +248,55 @@ def test_schedule_backends_mutually_exclusive():
 def test_invalid_scheduler_option():
     with pytest.raises(ValueError, match="includeReminderScheduler must be true or false"):
         _make_template({"includeReminderScheduler": "yes"})
+
+
+@pytest.fixture(scope="module")
+def ledger_template():
+    return _make_template({"includeUnresolvedLedger": "true"})
+
+
+def test_ledger_default_absent(template):
+    assert not resources(template, "AWS::DynamoDB::Table")
+    assert "UnresolvedLedgerTableName" not in template["Outputs"]
+    for _,fn in business_functions(template).values():
+        assert "UNRESOLVED_LEDGER_TABLE" not in fn["Properties"]["Environment"]["Variables"]
+
+
+def test_ledger_retains_metadata_table(ledger_template):
+    tables = resources(ledger_template,"AWS::DynamoDB::Table")
+    assert len(tables)==1
+    table_id, table = next(iter(tables.items()))
+    assert table["DeletionPolicy"]=="Retain"
+    assert table["UpdateReplacePolicy"]=="Retain"
+    props = table["Properties"]
+    assert props["BillingMode"]=="PAY_PER_REQUEST"
+    assert props["KeySchema"]==[{"AttributeName":"record_id","KeyType":"HASH"}]
+    assert props["AttributeDefinitions"]==[{"AttributeName":"record_id","AttributeType":"S"}]
+    assert "TimeToLiveSpecification" not in props and "StreamSpecification" not in props
+    assert not resources(ledger_template,"AWS::KMS::Key")
+    assert ledger_template["Outputs"]["UnresolvedLedgerTableName"]["Value"]=={"Ref":table_id}
+
+
+def test_ledger_write_role_scope(ledger_template):
+    table_id = next(iter(resources(ledger_template,"AWS::DynamoDB::Table")))
+    roles = set()
+    for command,(_,fn) in business_functions(ledger_template).items():
+        env = fn["Properties"]["Environment"]["Variables"]
+        if command in ("app_inspect.handler.lambda_handler","app_batch.handler.lambda_handler"):
+            assert env["UNRESOLVED_LEDGER_TABLE"]=={"Ref":table_id}
+            roles.add(fn["Properties"]["Role"]["Fn::GetAtt"][0])
+        else:
+            assert "UNRESOLVED_LEDGER_TABLE" not in env
+    grants = []
+    for p in resources(ledger_template,"AWS::IAM::Policy").values():
+        for s in p["Properties"]["PolicyDocument"]["Statement"]:
+            if "dynamodb:" in json.dumps(s["Action"]):
+                assert s["Action"]=="dynamodb:PutItem"
+                assert s["Resource"]=={"Fn::GetAtt":[table_id,"Arn"]}
+                grants.extend(r["Ref"] for r in p["Properties"]["Roles"])
+    assert len(grants)==2 and set(grants)==roles
+
+
+def test_invalid_ledger_option():
+    with pytest.raises(ValueError,match="includeUnresolvedLedger must be true or false"):
+        _make_template({"includeUnresolvedLedger":"yes"})
