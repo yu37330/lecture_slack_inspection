@@ -478,7 +478,7 @@ class InfraStack(Stack):
                 self, "UnresolvedLedger",
                 partition_key=dynamodb.Attribute(name="record_id", type=dynamodb.AttributeType.STRING),
                 billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
-                encryption=dynamodb.TableEncryption.AWS_MANAGED,
+                encryption=dynamodb.TableEncryption.DEFAULT,
                 removal_policy=RemovalPolicy.RETAIN,
             )
             # A/Eの追加権限はこのテーブルへのPutItemだけ。
