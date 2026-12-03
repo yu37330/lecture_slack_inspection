@@ -67,8 +67,9 @@ npx aws-cdk@2 synth
 |---|---|
 | DetectionMode | 講座環境では `bedrock` を明示する（互換性のため既定値は元の `auto`） |
 | BedrockModelId | `amazon.nova-micro-v1:0`（既定）、または `amazon.nova-lite-v1:0` |
-| EnableReminderSchedule | `-c includeReminderRule=true` の場合のみ定義。既定 `false`。テスト用Slack/Notion環境の準備後にのみ有効化 |
+| EnableReminderSchedule | `-c includeReminderRule=true` または `-c includeReminderScheduler=true` の場合のみ定義。既定 `false`。テスト用Slack/Notion環境の準備後にのみ有効化 |
 | RemindScheduleMinutes | `-c includeReminderRule=true` の場合のみ定義。既定5分 |
+| SchedulerIntervalMinutes | `-c includeReminderScheduler=true` の場合のみ定義。既定 `5`、正の整数の文字列 |
 | OpenAIModel | 旧OpenAIモード専用 |
 | NotionDbId | 自分の検証用DB IDを指定（既定なし） |
 
@@ -89,7 +90,22 @@ npx aws-cdk@2 synth -c includeReminderRule=true
 
 後者は従来のルール名・ターゲットを維持し、定期実行自体は `EnableReminderSchedule=false` のまま。ルールを無効にするだけでも作成権限は必要なので、初期構成ではルール自体を生成しない。Lambda D本体は両構成で残すが、定期実行なしでは自動リマインドは動作しない。手動実行も権限と検証用接続先が確認できた場合に限る。
 
-初期構成では `EnableReminderSchedule`、`RemindScheduleMinutes` をデプロイパラメータに渡さない。既存スタックに初期構成を適用すると既存ルールや呼出許可が削除される可能性があるため、必ず差分を確認する。既存の定期実行構成を維持する場合は明示opt-inを使用する。
+初期構成では `EnableReminderSchedule`、`RemindScheduleMinutes`、`SchedulerIntervalMinutes` をデプロイパラメータに渡さない。既存スタックに初期構成を適用すると既存ルールや呼出許可が削除される可能性があるため、必ず差分を確認する。既存の定期実行構成を維持する場合は明示opt-inを使用する。
+
+### EventBridge Schedulerを選択する場合
+
+講座用Studentロールの確認結果では、インラインポリシーに `scheduler:*` と `scheduler.amazonaws.com` 向けの `iam:PassRole` が含まれていた。SCP・実際の作成権限・CloudFormation実行ロールの許可は別途確認する。Rulesを利用する権限がないことを回避する目的ではなく、講座で明示的に認められたサービスの採用を前提とする。
+
+```bash
+# 承認後に利用するScheduler構成のオフライン合成
+npx aws-cdk@2 synth -c includeReminderScheduler=true
+```
+
+追加されるリソースは専用Schedule Group、Schedule、Scheduler実行ロールの3つ。信頼ポリシーは同一アカウント・専用グループのARNに限定し、実行ポリシーはLambda Dの `lambda:InvokeFunction` のみ。旧EventBridge Rulesとの同時選択はエラーにする。Scheduler選択時も初期状態は無効で、実際の有効化には `EnableReminderSchedule=true` が別途必要。既定5分、1分の場合は単数形のrate式を生成する。
+
+既存Rulesから切り替える場合、既存ルールを停止し、重複通知を避けてからSchedulerを有効化すること。差分確認を必須とする。初期検証向けにScheduler側の配送再試行を0回、最大イベント経過時間60秒に設定した。Lambda非同期実行側の再試行、重複処理対策、DLQ、失敗の永続化は別途検証が必要であり、この構成でexactly-onceや配送成功を保証するものではない。DynamoDB等の追加は今回の変更に含めない。
+
+参考: [Schedulerの信頼ポリシー](https://docs.aws.amazon.com/scheduler/latest/UserGuide/cross-service-confused-deputy-prevention.html)、[RetryPolicy](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-scheduler-schedule-retrypolicy.html)。
 
 ### デプロイ前のオフライン検査
 
@@ -113,6 +129,8 @@ aws sts get-caller-identity
 aws cloudformation describe-stacks --stack-name CDKToolkit --region "${REGION:?set the approved region}" --query 'Stacks[0].{Name:StackName,Status:StackStatus}'
 aws ssm get-parameter --name /cdk-bootstrap/hnb659fds/version --region "$REGION" --query 'Parameter.Value' --output text
 ```
+
+`aws iam list-policies --scope Local --query 'length(Policies)'` の結果は0。現時点では講座専用のカスタマー管理実行ポリシーが確認できない。標準CDK bootstrapの既定AdministratorAccessは使用せず、講座が認めるCloudFormation実行ポリシーまたは既存の実行ロールを確認する。Studentポリシーを無断で複製したり、権限を広げるポリシーを作成したりしない。
 
 一覧・参照操作の成功は作成権限を意味しない。講座で許可されたbootstrap、デプロイ実行ロール、IAM、アセット保存先、費用枠を確認するまで `cdk bootstrap` / `cdk deploy` を実行しない。共有環境・既存スタックに対して勝手に更新しない。秘密情報をGitHub、評価原票、チャット、CloudFormation出力へ記録しない。Slack/Notion連携は自分の検証環境のみ。
 
