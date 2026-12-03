@@ -72,7 +72,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 # dry_runは判定のみで外部ストレージへの書込みも行わない。
                 if not dry_run:
                     edited = msg.get("edited")
-                    revision = edited.get("ts") if isinstance(edited, dict) else None
+                    revision = (edited.get("ts") or "") if isinstance(edited, dict) else None
                     state = record_unresolved(ctx, source="batch", team_id=team_id,
                         channel_id=channel_id, message_ts=msg.get("ts"), revision_ts=revision)
                     ledger_failures += int(state == "failed")
