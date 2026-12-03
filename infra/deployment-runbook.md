@@ -28,7 +28,7 @@ docker info --format '{{.OSType}} {{.Architecture}}'
 docker buildx version
 ```
 
-Linuxコンテナのデーモン応答、空き容量、必要なネットワークが確認できた場合のみ、ローカルビルドへ進む。既存DockerfileはLambda Python3.12ベース、依存はlambda/requirements.txt。CDKの業務Lambdaは既定x86_64。
+Linuxコンテナのデーモン応答、空き容量、必要なネットワークが確認できた場合のみ、ローカルビルドへ進む。既存DockerfileはLambda Python3.12ベース、依存はlambda/requirements.txt。CDKの業務Lambdaは既定x86_64、Dockerアセットはlinux/amd64を明示する。
 
 ## 3. オフライン合成とローカルビルド
 
@@ -39,6 +39,16 @@ cd infra
 npx aws-cdk@2 synth
 npx aws-cdk@2 synth -c includeUnresolvedLedger=true -c includeUnresolvedPreview=true
 ```
+
+合成後、Dockerの起動前に実アセットを検査する。次のコマンドはinfraディレクトリで、依存を導入済みのPython環境から実行する。
+
+```bash
+python check_docker_assets.py --assembly cdk.out
+```
+
+6種類のアセットとLambdaハンドラの対応、東京リージョン、linux/amd64指定、追跡済みのソースファイル一覧・内容との一致を確認する。元のcheckoutをimport検索パスに加えず、各アセットのみからハンドラをimportする。認証情報は渡さずダミー認証を使用し、ネットワーク接続を監査フックで禁止する。これはホストPythonでの静的・import検査でありLinuxコンテナ内での実行確認ではない。追加・欠落・内容差異を検出した場合はビルドへ進まない。
+
+CDKのDocker ignoreモードとlambda/.dockerignoreにより、Pythonキャッシュ・ローカル仮想環境・典型的な認証ファイルをステージングから除外する。ファイル名だけの除外は秘密の完全な検出ではないため、別途追跡済みソース自体の公開可否を確認する。初期構成とオプション構成のどちらでも検査する。
 
 ローカルのDockerビルドはgitで追跡されたlambda配下だけを専用のクリーンな作業ディレクトリに取り出して行う。実評価データ、.env、認証情報、キャッシュをビルドコンテキストに含めない。例（クリーンなlambdaディレクトリをカレントにした後）:
 
