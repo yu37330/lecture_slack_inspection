@@ -17,11 +17,15 @@ from app_inspect.services.moderation import run_moderation
 from app_inspect.services.models import severity_rank, ModerationResult
 from .services.config import load_config
 from .services.scanner import iter_channel_messages
+from .services.unresolved_preview import MODE as PREVIEW_MODE, preview_batch_unresolved
 
 SERVICE = "app_batch"
 
 
 def lambda_handler(event: dict, context: Any) -> dict:
+    # 明示的な単件プレビューは通常バッチの記録・通知経路から分離する。
+    if isinstance(event, dict) and event.get("mode") == PREVIEW_MODE:
+        return preview_batch_unresolved(event)
     ctx = build_context(event, context, service=SERVICE)
     timer = Timer()
     log_info(ctx, action="batch_start", payload=event)
