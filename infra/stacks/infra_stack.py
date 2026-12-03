@@ -7,6 +7,8 @@ from aws_cdk import (
     Aws,
     Duration,
     RemovalPolicy,
+    IgnoreMode,
+    aws_ecr_assets as ecr_assets,
     aws_dynamodb as dynamodb,
     aws_apigateway as apigw,
     aws_lambda as _lambda,
@@ -221,6 +223,8 @@ class InfraStack(Stack):
             "LambdaA_AppInspect",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_alert", "app_oauth", "app_remind", "app_batch", "app_admin"],
             ),
             timeout=Duration.seconds(30),
@@ -257,6 +261,8 @@ class InfraStack(Stack):
             "LambdaB_AppAlert",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_inspect", "app_oauth", "app_remind", "app_batch", "app_admin"],
             ),
             timeout=Duration.seconds(30),
@@ -285,6 +291,8 @@ class InfraStack(Stack):
             "LambdaC_SlackOAuth",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_inspect", "app_alert", "app_remind", "app_batch", "app_admin"],
             ),
             timeout=Duration.seconds(30),
@@ -313,6 +321,8 @@ class InfraStack(Stack):
             "LambdaD_AppRemind",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_inspect", "app_alert", "app_oauth", "app_batch", "app_admin"],
             ),
             timeout=Duration.seconds(60),
@@ -425,6 +435,8 @@ class InfraStack(Stack):
             "LambdaE_AppBatch",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_alert", "app_oauth", "app_remind", "app_admin"],
             ),
             timeout=Duration.seconds(900),
@@ -458,6 +470,8 @@ class InfraStack(Stack):
             "LambdaF_AppAdmin",
             code=_lambda.DockerImageCode.from_image_asset(
                 directory="../lambda/",
+                ignore_mode=IgnoreMode.DOCKER,
+                platform=ecr_assets.Platform.LINUX_AMD64,
                 exclude=["app_inspect", "app_alert", "app_oauth", "app_remind", "app_batch"],
             ),
             timeout=Duration.seconds(30),
