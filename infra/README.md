@@ -103,9 +103,21 @@ npx aws-cdk@2 synth -c includeReminderScheduler=true
 
 追加されるリソースは専用Schedule Group、Schedule、Scheduler実行ロールの3つ。信頼ポリシーは同一アカウント・専用グループのARNに限定し、実行ポリシーはLambda Dの `lambda:InvokeFunction` のみ。旧EventBridge Rulesとの同時選択はエラーにする。Scheduler選択時も初期状態は無効で、実際の有効化には `EnableReminderSchedule=true` が別途必要。既定5分、1分の場合は単数形のrate式を生成する。
 
-既存Rulesから切り替える場合、既存ルールを停止し、重複通知を避けてからSchedulerを有効化すること。差分確認を必須とする。初期検証向けにScheduler側の配送再試行を0回、最大イベント経過時間60秒に設定した。Lambda非同期実行側の再試行、重複処理対策、DLQ、失敗の永続化は別途検証が必要であり、この構成でexactly-onceや配送成功を保証するものではない。DynamoDB等の追加は今回の変更に含めない。
+既存Rulesから切り替える場合、既存ルールを停止し、重複通知を避けてからSchedulerを有効化すること。差分確認を必須とする。初期検証向けにScheduler側の配送再試行を0回、最大イベント経過時間60秒に設定した。Lambda非同期実行側の再試行、重複処理対策、DLQ、失敗の永続化は別途検証が必要であり、この構成でexactly-onceや配送成功を保証するものではない。判定不能台帳は後述の別オプションで追加できる。
 
 参考: [Schedulerの信頼ポリシー](https://docs.aws.amazon.com/scheduler/latest/UserGuide/cross-service-confused-deputy-prevention.html)、[RetryPolicy](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-scheduler-schedule-retrypolicy.html)。
+
+### DynamoDB判定不能台帳（明示選択）
+
+```bash
+npx aws-cdk@2 synth -c includeUnresolvedLedger=true
+```
+
+台帳は初期構成では生成しない。選択時はオンデマンド課金のテーブル1本、AWS所有鍵による保存時暗号化、Retainを使用する。未解決の識別子は自動期限切れにしないため、講座のデータ保持条件を確認し、検証終了後に権限を持つ担当者が削除する。スタック削除だけではテーブルは消えない。
+
+Lambda A/Eには当該テーブルの `dynamodb:PutItem` のみ追加する。読み取り・更新・削除・一覧権限は付与しない。レコードはチーム/チャンネル/投稿時刻・投稿版・処理経路、ハッシュID、PENDING状態、記録時刻のみ。本文、ユーザーID、推論出力、認証情報を保存しない。これらの識別子も非公開情報として扱う。
+
+`attribute_not_exists(record_id)` による条件付き書き込みで、同一経路・同一投稿版の再記録を上書きしない。編集版の識別子が欠ける場合は記録失敗とする。バッチのdry_runは台帳へ書かない。書込失敗は正常判定にせず、メトリクス・応答で区別する。Slack再送回避の既存ACK200方針は維持するため、台帳障害時の耐久保存は保証できない。実際の投稿再取得、再判定、状態遷移、通知側の冪等性、初期化・外部連携障害の記録は後続。異なる処理経路間での重複排除は行わない。
 
 ### デプロイ前のオフライン検査
 
@@ -121,11 +133,13 @@ CLIを使わないローカル検査の場合は `CDK_OUTDIR` を新規の出力
 
 ### 講座環境の確認・停止条件
 
-CloudShellの本人のStudent認証で、対象アカウント・講座指定リージョンを確認する。CloudShellの初期リージョンだったシドニー（ap-southeast-2）のNova Micro/Liteは利用可否APIが許可を返したが、実推論は日次トークン制限により拒否された。Service Quotas一覧もSCP明示拒否。上限値・残量・解除時刻は未確認。東京（ap-northeast-1）とシドニーの両方で標準名のCDKToolkitとbootstrapバージョンパラメータが見つからなかった。これらは観測結果であり、構築先は講座指定を確認して確定する。別リージョンや別アカウントによる制限の迂回は行わない。
+CloudShellの本人のStudent認証で、対象アカウント・講座指定リージョンを確認する。CloudShellの初期リージョンだったシドニー（ap-southeast-2）のNova Micro/Liteは利用可否APIが許可を返したが、実推論は日次トークン制限により拒否された。Service Quotas一覧もSCP明示拒否。上限値・残量・解除時刻は未確認。東京（ap-northeast-1）とシドニーの両方で標準名のCDKToolkitとbootstrapバージョンパラメータが見つからなかった。本人確認により講座指定の構築先は東京（ap-northeast-1）に確定。infra/app.pyも東京に固定し、アカウントはCDK認証環境から取得する。別リージョンや別アカウントによる制限の迂回は行わない。
 
 ```bash
 aws sts get-caller-identity
-# REGIONは講座が指定するリージョンを設定してから実行する
+# 講座指定の東京リージョン
+REGION=ap-northeast-1
+export AWS_REGION="$REGION" AWS_DEFAULT_REGION="$REGION"
 aws cloudformation describe-stacks --stack-name CDKToolkit --region "${REGION:?set the approved region}" --query 'Stacks[0].{Name:StackName,Status:StackStatus}'
 aws ssm get-parameter --name /cdk-bootstrap/hnb659fds/version --region "$REGION" --query 'Parameter.Value' --output text
 ```
@@ -135,3 +149,5 @@ aws ssm get-parameter --name /cdk-bootstrap/hnb659fds/version --region "$REGION"
 一覧・参照操作の成功は作成権限を意味しない。講座で許可されたbootstrap、デプロイ実行ロール、IAM、アセット保存先、費用枠を確認するまで `cdk bootstrap` / `cdk deploy` を実行しない。共有環境・既存スタックに対して勝手に更新しない。秘密情報をGitHub、評価原票、チャット、CloudFormation出力へ記録しない。Slack/Notion連携は自分の検証環境のみ。
 
 Lambda Aの既存30秒タイムアウトと同期イベント処理は今回維持した。推論時間・Slackの応答期限・未解決の耐久保存/再処理は別途検証する。実測ベースラインと実環境のE2Eは未実施。
+
+CloudFormation実行権限とbootstrapの分離は [権限設計レビュー案](deployment-permission-plan.md) を参照。これは運営確認用であり、付与・デプロイ済みのポリシーではない。
