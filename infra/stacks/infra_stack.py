@@ -6,6 +6,8 @@ from aws_cdk import (
     Fn,
     Aws,
     Duration,
+    RemovalPolicy,
+    aws_dynamodb as dynamodb,
     aws_apigateway as apigw,
     aws_lambda as _lambda,
     aws_ssm as ssm,
@@ -178,6 +180,7 @@ class InfraStack(Stack):
 
         include_reminder_rule = optional_bool("includeReminderRule")
         include_reminder_scheduler = optional_bool("includeReminderScheduler")
+        include_unresolved_ledger = optional_bool("includeUnresolvedLedger")
         if include_reminder_rule and include_reminder_scheduler:
             raise ValueError("Reminder Rule and Scheduler are mutually exclusive")
         # 旧GAS用の長期アクセスキーは講座の検証環境では作成しない。
@@ -466,6 +469,25 @@ class InfraStack(Stack):
             "ImageConfig",
             {"Command": ["app_admin.handler.lambda_handler"]},
         )
+
+        # -----------------------------
+        # 7. 判定不能台帳（オプション）
+        # 本文は保存せず、未解決状態を自動期限切れにしない。削除時も台帳を保護する。
+        if include_unresolved_ledger:
+            ledger = dynamodb.Table(
+                self, "UnresolvedLedger",
+                partition_key=dynamodb.Attribute(name="record_id", type=dynamodb.AttributeType.STRING),
+                billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+                encryption=dynamodb.TableEncryption.AWS_MANAGED,
+                removal_policy=RemovalPolicy.RETAIN,
+            )
+            # A/Eの追加権限はこのテーブルへのPutItemだけ。
+            for function in (lambda_a, lambda_e):
+                function.add_environment("UNRESOLVED_LEDGER_TABLE", ledger.table_name)
+                function.add_to_role_policy(iam.PolicyStatement(
+                    actions=["dynamodb:PutItem"], resources=[ledger.table_arn],
+                ))
+            CfnOutput(self, "UnresolvedLedgerTableName", value=ledger.table_name)
 
         # -----------------------------
         # 7. IAM権限付与 (SSM Parameter Store)
