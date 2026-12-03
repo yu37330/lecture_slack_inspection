@@ -41,9 +41,9 @@ def record_unresolved(context, *, source, team_id, channel_id, message_ts,
         ) or not isinstance(message_ts, str) or not _TIMESTAMP.fullmatch(message_ts)):
             raise ValueError("invalid event reference")
 
-        revision = revision_ts if revision_ts is not None else (
-            message_ts if source != "edited_message" else None
-        )
+        revision = (message_ts if source == "new_message" else
+                    revision_ts if revision_ts is not None else
+                    message_ts if source == "batch" else None)
         if not isinstance(revision, str) or not _TIMESTAMP.fullmatch(revision):
             raise ValueError("missing or invalid event revision")
 
