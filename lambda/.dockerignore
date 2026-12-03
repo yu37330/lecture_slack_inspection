@@ -1,0 +1,19 @@
+# ローカル検証のキャッシュ・認証情報はイメージに含めない。
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.git
+**/.venv
+**/venv
+**/.env
+**/.env.*
+**/.aws
+**/*.pem
+**/*.key
+**/.DS_Store
+**/.idea
+**/.vscode
+**/cdk.out
