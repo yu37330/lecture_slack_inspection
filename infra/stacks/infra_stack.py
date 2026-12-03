@@ -181,6 +181,9 @@ class InfraStack(Stack):
         include_reminder_rule = optional_bool("includeReminderRule")
         include_reminder_scheduler = optional_bool("includeReminderScheduler")
         include_unresolved_ledger = optional_bool("includeUnresolvedLedger")
+        include_unresolved_preview = optional_bool("includeUnresolvedPreview")
+        if include_unresolved_preview and not include_unresolved_ledger:
+            raise ValueError("includeUnresolvedPreview requires includeUnresolvedLedger")
         if include_reminder_rule and include_reminder_scheduler:
             raise ValueError("Reminder Rule and Scheduler are mutually exclusive")
         # 旧GAS用の長期アクセスキーは講座の検証環境では作成しない。
@@ -488,6 +491,12 @@ class InfraStack(Stack):
                     actions=["dynamodb:PutItem"], resources=[ledger.table_arn],
                 ))
             CfnOutput(self, "UnresolvedLedgerTableName", value=ledger.table_name)
+            if include_unresolved_preview:
+                # 明示的なIDの読み取りのみ。Scan/Update/Deleteは付与しない。
+                lambda_e.add_environment("ENABLE_UNRESOLVED_PREVIEW", "true")
+                lambda_e.add_to_role_policy(iam.PolicyStatement(
+                    actions=["dynamodb:GetItem"], resources=[ledger.table_arn],
+                ))
 
         # -----------------------------
         # 7. IAM権限付与 (SSM Parameter Store)
