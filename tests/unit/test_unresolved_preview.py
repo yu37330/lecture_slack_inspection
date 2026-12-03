@@ -126,7 +126,7 @@ def test_wrong_workspace():
     ({"ts":"1.0","text":"edited","edited":{"ts":"3.0"}},"STALE"),
     ({"ts":"1.0","text":"unknown","edited":{}},"UNAVAILABLE"),
     ({"ts":"1.0","text":"bot","bot_id":"B1"},"UNAVAILABLE"),
-    ({"ts":"1.0","text":" "},"UNAVAILABLE")])
+    ({"ts":"1.0","text":" ","edited":{"ts":"2.0"}},"UNAVAILABLE")])
 def test_missing_or_stale_before_judge(msg,expected):
     case=setup_case()
     case[2].conversations_history.return_value={"ok":True,"messages":[msg]}
