@@ -6,6 +6,7 @@ from botocore.exceptions import ClientError
 import pytest
 
 from common.unresolved_ledger import record_unresolved, TABLE_ENV
+from common.observability import ObsContext
 from app_inspect.services.models import InspectEvent, normalize_result
 from app_inspect.services.inspection_flow import handle_new_message, handle_edited_message
 
@@ -16,7 +17,9 @@ def ledger_env(monkeypatch):
 
 
 def context():
-    return SimpleNamespace(service="test", trace_id="synthetic")
+    # 実行時と同じ観測コンテキストを使用し、ログ出力も検証する。
+    return ObsContext(service="test", trace_id="synthetic",
+                      request_id="synthetic-request", function_name="synthetic-function")
 
 
 def write(client, **changes):
