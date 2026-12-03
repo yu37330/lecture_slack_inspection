@@ -13,6 +13,7 @@ from aws_cdk import (
     aws_iam as iam,
     aws_events as events,
     aws_events_targets as targets,
+    aws_scheduler as scheduler,
 )
 from constructs import Construct
 
@@ -166,15 +167,19 @@ class InfraStack(Stack):
             self, "UseLegacyOpenAI",
             expression=Fn.condition_not(Fn.condition_equals(detection_mode.value_as_string, "bedrock")),
         )
-        # 講座環境ではEventBridgeの作成権限が未確認のため、既定でルール自体を生成しない。
-        # true指定時だけ従来の定期実行構成を復元する。実行の有効化は別パラメータで制御。
-        reminder_rule_option = self.node.try_get_context("includeReminderRule")
-        if reminder_rule_option is None or reminder_rule_option is False or reminder_rule_option == "false":
-            include_reminder_rule = False
-        elif reminder_rule_option is True or reminder_rule_option == "true":
-            include_reminder_rule = True
-        else:
-            raise ValueError("includeReminderRule must be true or false")
+        # 定期実行の初期構成はなし。RulesとSchedulerは二重通知防止のため排他的に選ぶ。
+        def optional_bool(name: str) -> bool:
+            value = self.node.try_get_context(name)
+            if value is None or value is False or value == "false":
+                return False
+            if value is True or value == "true":
+                return True
+            raise ValueError(f"{name} must be true or false")
+
+        include_reminder_rule = optional_bool("includeReminderRule")
+        include_reminder_scheduler = optional_bool("includeReminderScheduler")
+        if include_reminder_rule and include_reminder_scheduler:
+            raise ValueError("Reminder Rule and Scheduler are mutually exclusive")
         # 旧GAS用の長期アクセスキーは講座の検証環境では作成しない。
         # 従来のGAS連携を必要とする管理者のみ明示的に選択する。
         legacy_gas = self.node.try_get_context("enableLegacyGasCaller") in (True, "true")
@@ -324,7 +329,7 @@ class InfraStack(Stack):
 
         # 定期実行は権限確認後の明示的なopt-in。ルール・ターゲット・呼出許可をまとめて省略する。
         # Lambda D本体は維持し、承認された手動実行を可能にする。
-        if include_reminder_rule:
+        if include_reminder_rule or include_reminder_scheduler:
             enable_schedule = CfnParameter(
                 self, "EnableReminderSchedule", type="String", default="false",
                 allowed_values=["true", "false"],
@@ -334,6 +339,7 @@ class InfraStack(Stack):
                 self, "ReminderEnabled",
                 expression=Fn.condition_equals(enable_schedule.value_as_string, "true"),
             )
+        if include_reminder_rule:
             remind_schedule_minutes = CfnParameter(
                 self,
                 "RemindScheduleMinutes",
@@ -356,6 +362,54 @@ class InfraStack(Stack):
                 "State", Fn.condition_if(schedule_enabled.logical_id, "ENABLED", "DISABLED"),
             )
             remind_rule.add_target(targets.LambdaFunction(lambda_d))
+
+        if include_reminder_scheduler:
+            # 1分だけ単数形。整数を文字列パターンで制約し、端数・ゼロを拒否する。
+            interval = CfnParameter(
+                self, "SchedulerIntervalMinutes", type="String", default="5",
+                allowed_pattern=r"^[1-9][0-9]{0,3}$",
+                description="EventBridge Scheduler interval (positive integer minutes).",
+            )
+            one_minute = CfnCondition(
+                self, "SchedulerOneMinute",
+                expression=Fn.condition_equals(interval.value_as_string, "1"),
+            )
+            group = scheduler.CfnScheduleGroup(self, "ReminderScheduleGroup")
+            # 信頼範囲は同一アカウントの専用スケジュールグループだけ。
+            # aws:SourceArn に個別Schedule ARNを指定するとSchedulerでは動作しない。
+            scheduler_role = iam.Role(
+                self, "ReminderSchedulerRole",
+                assumed_by=iam.ServicePrincipal(
+                    "scheduler.amazonaws.com",
+                    conditions={"StringEquals": {
+                        "aws:SourceAccount": Aws.ACCOUNT_ID,
+                        "aws:SourceArn": group.attr_arn,
+                    }},
+                ),
+                inline_policies={"InvokeReminderOnly": iam.PolicyDocument(statements=[
+                    iam.PolicyStatement(actions=["lambda:InvokeFunction"],
+                                        resources=[lambda_d.function_arn]),
+                ])},
+            )
+            scheduler.CfnSchedule(
+                self, "ReminderSchedule",
+                group_name=group.ref,
+                schedule_expression=Fn.condition_if(
+                    one_minute.logical_id, "rate(1 minute)",
+                    Fn.join("", ["rate(", interval.value_as_string, " minutes)"]),
+                ).to_string(),
+                flexible_time_window=scheduler.CfnSchedule.FlexibleTimeWindowProperty(mode="OFF"),
+                state=Fn.condition_if(schedule_enabled.logical_id, "ENABLED", "DISABLED").to_string(),
+                target=scheduler.CfnSchedule.TargetProperty(
+                    arn=lambda_d.function_arn,
+                    role_arn=scheduler_role.role_arn,
+                    input="{}",
+                    # 初期検証での連続再送を抑止。Lambda側の再試行/冪等性は別途検証する。
+                    retry_policy=scheduler.CfnSchedule.RetryPolicyProperty(
+                        maximum_retry_attempts=0, maximum_event_age_in_seconds=60,
+                    ),
+                ),
+            )
 
         # -----------------------------
         # 6.5 Lambda E: バッチスキャン (app_batch)

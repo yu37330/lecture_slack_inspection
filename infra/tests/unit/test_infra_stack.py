@@ -108,6 +108,7 @@ def test_default_omits_schedule_entirely(template):
     assert not event_permissions(template)
     assert "EnableReminderSchedule" not in template["Parameters"]
     assert "RemindScheduleMinutes" not in template["Parameters"]
+    assert "SchedulerIntervalMinutes" not in template["Parameters"]
     assert "ReminderEnabled" not in template["Conditions"]
     assert "RemindScheduleRule" not in json.dumps(template)
 
@@ -171,3 +172,79 @@ def test_legacy_gas_explicit_opt_in():
     assert len(resources(template,"AWS::IAM::User")) == 1
     assert len(resources(template,"AWS::IAM::AccessKey")) == 1
     assert "OAuthAllowlistGasCallerAccessKeyId" in template["Outputs"]
+
+
+@pytest.fixture(scope="module")
+def scheduler_template():
+    return _make_template({"includeReminderScheduler": "true"})
+
+
+def test_scheduler_is_opt_in_and_disabled(scheduler_template):
+    p = scheduler_template["Parameters"]
+    assert p["EnableReminderSchedule"]["Default"] == "false"
+    assert p["SchedulerIntervalMinutes"]["Default"] == "5"
+    assert p["SchedulerIntervalMinutes"]["AllowedPattern"] == r"^[1-9][0-9]{0,3}$"
+    assert "RemindScheduleMinutes" not in p
+    assert not resources(scheduler_template, "AWS::Events::Rule")
+    assert not event_permissions(scheduler_template)
+    assert not resources(scheduler_template, "AWS::IAM::User")
+    assert not resources(scheduler_template, "AWS::IAM::AccessKey")
+    assert len(business_functions(scheduler_template)) == 6
+    groups = resources(scheduler_template, "AWS::Scheduler::ScheduleGroup")
+    assert len(groups) == 1
+    group_id = next(iter(groups))
+    schedules = resources(scheduler_template, "AWS::Scheduler::Schedule")
+    assert len(schedules) == 1
+    props = next(iter(schedules.values()))["Properties"]
+    assert props["GroupName"] == {"Ref": group_id}
+    assert props["State"] == {"Fn::If": ["ReminderEnabled", "ENABLED", "DISABLED"]}
+    assert props["FlexibleTimeWindow"] == {"Mode": "OFF"}
+    assert props["Target"]["Input"] == "{}"
+    assert props["Target"]["RetryPolicy"] == {
+        "MaximumEventAgeInSeconds": 60, "MaximumRetryAttempts": 0}
+    assert scheduler_template["Conditions"]["SchedulerOneMinute"] == {
+        "Fn::Equals": [{"Ref": "SchedulerIntervalMinutes"}, "1"]}
+    assert props["ScheduleExpression"]["Fn::If"][:2] == ["SchedulerOneMinute", "rate(1 minute)"]
+    assert props["ScheduleExpression"]["Fn::If"][2] == {
+        "Fn::Join": ["", ["rate(", {"Ref": "SchedulerIntervalMinutes"}, " minutes)"]]}
+
+
+def test_scheduler_trust_and_target_are_minimal(scheduler_template):
+    group_id = next(iter(resources(scheduler_template, "AWS::Scheduler::ScheduleGroup")))
+    props = next(iter(resources(scheduler_template, "AWS::Scheduler::Schedule").values()))["Properties"]
+    reminder_id, _ = business_functions(scheduler_template)["app_remind.handler.lambda_handler"]
+    assert props["Target"]["Arn"] == {"Fn::GetAtt": [reminder_id, "Arn"]}
+    role_id = props["Target"]["RoleArn"]["Fn::GetAtt"][0]
+    role = resources(scheduler_template, "AWS::IAM::Role")[role_id]["Properties"]
+    trust = role["AssumeRolePolicyDocument"]["Statement"]
+    assert len(trust) == 1
+    assert trust[0]["Principal"] == {"Service": "scheduler.amazonaws.com"}
+    assert trust[0]["Action"] == "sts:AssumeRole"
+    conditions = trust[0]["Condition"]["StringEquals"]
+    assert conditions["aws:SourceArn"] == {"Fn::GetAtt": [group_id, "Arn"]}
+    assert conditions["aws:SourceAccount"] in ({"Ref": "AWS::AccountId"}, "111111111111")
+    assert not role.get("ManagedPolicyArns")
+    policies = role["Policies"]
+    assert len(policies) == 1
+    statements = policies[0]["PolicyDocument"]["Statement"]
+    assert statements == [{"Action": "lambda:InvokeFunction", "Effect": "Allow",
+                           "Resource": {"Fn::GetAtt": [reminder_id, "Arn"]}}]
+
+
+def test_scheduler_does_not_change_other_resources(template, scheduler_template):
+    old = {k: v for k,v in template["Resources"].items() if v["Type"] != "AWS::CDK::Metadata"}
+    new = {k: v for k,v in scheduler_template["Resources"].items() if v["Type"] != "AWS::CDK::Metadata"}
+    assert {k: new[k] for k in old} == old
+    assert sorted(new[k]["Type"] for k in set(new)-set(old)) == [
+        "AWS::IAM::Role", "AWS::Scheduler::Schedule", "AWS::Scheduler::ScheduleGroup"]
+    assert template["Outputs"] == scheduler_template["Outputs"]
+
+
+def test_schedule_backends_mutually_exclusive():
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        _make_template({"includeReminderRule": "true", "includeReminderScheduler": "true"})
+
+
+def test_invalid_scheduler_option():
+    with pytest.raises(ValueError, match="includeReminderScheduler must be true or false"):
+        _make_template({"includeReminderScheduler": "yes"})
