@@ -4,6 +4,7 @@ from typing import Any, Callable
 
 from common.notion_client import NotionClient
 from common.observability import emit_metric, log_error, log_info
+from common.unresolved_ledger import record_unresolved
 
 from ..components.slack_identity import resolve_slack_identity
 from ..components.slack_notifier import (
@@ -164,7 +165,11 @@ def _unresolved(context, inspect_event):
              team_id=inspect_event.team_id, channel_id=inspect_event.channel_id,
              message_ts=inspect_event.message_ts, kind=inspect_event.kind)
     emit_metric(context, "ModerationUnresolved", 1)
-    return {"statusCode": 200, "body": "moderation_unresolved"}
+    stored = record_unresolved(context, source=inspect_event.kind,
+        team_id=inspect_event.team_id, channel_id=inspect_event.channel_id,
+        message_ts=inspect_event.message_ts, revision_ts=inspect_event.event_ts)
+    return {"statusCode": 200, "body": ("moderation_unresolved_ledger_failed"
+        if stored == "failed" else "moderation_unresolved")}
 
 
 def handle_new_message(
