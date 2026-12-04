@@ -1,7 +1,7 @@
 # PJT04 東京デプロイ準備手順
 
 対象: 本人の講座AWSアカウント、東京 ap-northeast-1。運営の許可条件が最優先。
-この手順は準備・オフライン確認用。AWSアカウント確認中の推論拒否、承認済みCDK実行ポリシー/ロールの未確定、Docker実機未確認が残る。リソース作成・権限変更・本番接続は行っていない。
+この手順は講座用検証環境の構築手順。全6業務LambdaのDocker実ビルドとimportは合格済み。AWSアカウント確認中の推論拒否は解消未確認。現在のStudent権限を使用する合成方式を追加し、標準の管理者権限付きbootstrapは使用しない。
 
 ## 1. 認証と既存環境（参照のみ）
 
@@ -75,10 +75,31 @@ Gitの固定HEADから必要な追跡済みファイルのみを一時ディレ�
 
 参考: https://docs.aws.amazon.com/cloudshell/latest/userguide/working-with-aws-cloudshell.html
 
-## 5. デプロイ前の承認ゲート
+## 5. 講座の既存Student認証情報によるCDK構築方式
 
-- 運営が認めるCDK bootstrap実行主体・CloudFormation実行ポリシー・permissions boundary・費用枠を確定。
-- 標準bootstrapのAdministratorAccessは使わない。承認されたmanaged policy ARNまたは講座指定テンプレートに従う。
+講座の最終課題用CDK構築は許可されているが、IAMユーザーの作成は禁止。標準bootstrapの管理者実行ロールを作る必要はない。AWS公式の `CliCredentialsStackSynthesizer` を明示選択する。現在のStudent権限で全操作を行い、SCPやセッションポリシーを尊重する。権限拒否の場合は停止し、運営に確認する。独自の高権限実行ロール、別アカウント、別リージョンで回避しない。
+
+```bash
+cd infra
+# S3/ECRだけの専用アセット格納先を合成（IAMロールなし）
+npx aws-cdk@2 --app 'python course_assets.py' synth
+# アプリは現在のCLI認証情報でデプロイする合成方式を明示選択
+npx aws-cdk@2 synth -c courseCliCredentials=true
+python check_docker_assets.py --assembly cdk.out
+```
+
+CDKのqualifierは `pjt04`。専用スタック `Pjt04AssetStaging` はS3バケット、S3のTLS強制ポリシー、ECRリポジトリだけ。IAMロール・IAMユーザー・KMSカスタマー鍵・SSMバージョンパラメータは作らない。S3は公開遮断・SSE-S3、ECRは非公開・AES256・タグ不変。ECRはAWS公式の同一アカウントLambda取得用リポジトリポリシーを使用。標準CDKToolkitの共有リソースとは独立した名称を使う。既存同名リソースを勝手に変更しない。
+
+アセットの作成後、CloudShellで合成済みの検査を済ませ、初回は定期実行・DynamoDBなしの基本構成の変更セットを確認する。NotionDbIdには自分の検証DBを指定し、Bedrockモードを明示する。講座の実行許可と評価データの取扱いを尊重する。ECRのタグが既存の場合は上書きせず、デプロイを停止して内容を確認する。Dockerベースのタグは可変なので、実デプロイに使ったdigestは別途記録する。
+
+検証が不要になったらアプリを先に削除し、専用格納先だけに残った必要不要のアセットを本人が確認して削除する。格納先スタックの削除は空のバケット・リポジトリを前提とし、自動で強制削除しない。既存のリソース、共有キャッシュには触れない。
+
+公式: https://docs.aws.amazon.com/ja_jp/cdk/v2/guide/customize-synth.html
+
+## 6. デプロイ前の承認ゲート
+
+- 講座指定のサービス・費用枠を守る。現在のStudent認証情報を利用する方式を優先し、実際の作成権限を確認する。
+- 標準bootstrapのAdministratorAccessは使わない。追加の実行ロールが必要な場合は運営承認を得る。
 - 既存環境とアカウント/リージョンを照合。未確認のbootstrap・ロール作成・デプロイは実行しない。
 - Tokyo Nova Microはモデル利用可否APIでは許可されたが、実Converseはアカウント確認中のAccessDeniedException。運営に状況を確認してから、許可された最小試験を実施する。別リージョンやアカウントで制限を回避しない。
 - 差分・変更セットを確認して初期構成を構築し、Schedulerや台帳・プレビューは別の変更セットで検証。
