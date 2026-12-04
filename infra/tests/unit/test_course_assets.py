@@ -12,7 +12,7 @@ def test_assets_only():
     app = cdk.App()
     stack = CourseAssetStack(app, "Pjt04AssetStaging",
                              env=cdk.Environment(account="111111111111",region=REGION),
-                             synthesizer=cdk.BootstraplessSynthesizer())
+                             synthesizer=cdk.LegacyStackSynthesizer())
     template = assertions.Template.from_stack(stack).to_json()
     resources = template["Resources"]
     assert sorted(x["Type"] for x in resources.values() if x["Type"] != "AWS::CDK::Metadata") == [
@@ -29,6 +29,12 @@ def test_assets_only():
     assert policy[0]["Principal"] == {"Service":"lambda.amazonaws.com"}
     assert set(policy[0]["Action"]) == {"ecr:BatchGetImage","ecr:GetDownloadUrlForLayer"}
     assert "AdministratorAccess" not in json.dumps(template)
+    assembly = app.synth()
+    manifest = json.loads((Path(assembly.directory)/"manifest.json").read_bytes())
+    props = manifest["artifacts"][stack.artifact_id]["properties"]
+    assert not any(props.get(k) for k in ("assumeRoleArn", "cloudFormationExecutionRoleArn",
+                                         "requiresBootstrapStackVersion"))
+    assert not list(Path(assembly.directory).glob("*.assets.json"))
 
 
 def test_course_synth_uses_dedicated_image_assets():
