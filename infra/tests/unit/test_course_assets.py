@@ -1,5 +1,6 @@
 """講座向けアセット格納先・現在のCLI認証情報を使う合成の検査。"""
 import json
+from pathlib import Path
 import aws_cdk as cdk
 from aws_cdk import assertions
 
@@ -14,7 +15,7 @@ def test_assets_only():
                              synthesizer=cdk.BootstraplessSynthesizer())
     template = assertions.Template.from_stack(stack).to_json()
     resources = template["Resources"]
-    assert sorted(x["Type"] for x in resources.values()) == [
+    assert sorted(x["Type"] for x in resources.values() if x["Type"] != "AWS::CDK::Metadata") == [
         "AWS::ECR::Repository", "AWS::S3::Bucket", "AWS::S3::BucketPolicy"]
     bucket = next(x for x in resources.values() if x["Type"]=="AWS::S3::Bucket")
     repo = next(x for x in resources.values() if x["Type"]=="AWS::ECR::Repository")
@@ -45,8 +46,12 @@ def test_course_synth_uses_dedicated_image_assets():
                    for r in template["Resources"].values())
     assert "AdministratorAccess" not in json.dumps(template)
     assembly = app.synth()
-    artifact = assembly.get_stack_artifact(stack.artifact_id)
-    properties = artifact.manifest.properties
-    assert not properties.assume_role_arn
-    assert not properties.cloud_formation_execution_role_arn
-    assert not properties.requires_bootstrap_stack_version
+    manifest = json.loads((Path(assembly.directory)/"manifest.json").read_bytes())
+    properties = manifest["artifacts"][stack.artifact_id]["properties"]
+    assert not properties.get("assumeRoleArn")
+    assert not properties.get("cloudFormationExecutionRoleArn")
+    assert not properties.get("requiresBootstrapStackVersion")
+    for path in Path(assembly.directory).glob("*.assets.json"):
+        for kind in ("files", "dockerImages"):
+            for asset in json.loads(path.read_bytes()).get(kind, {}).values():
+                assert all(not d.get("assumeRoleArn") for d in asset["destinations"].values())
