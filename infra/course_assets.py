@@ -44,7 +44,8 @@ def main():
     CourseAssetStack(
         app, STACK_NAME,
         env=cdk.Environment(account=os.environ.get("CDK_DEFAULT_ACCOUNT"), region=REGION),
-        synthesizer=cdk.BootstraplessSynthesizer(),
+        # 格納先自身にはアセットがないため、既存認証を使うLegacy方式で合成する。
+        synthesizer=cdk.LegacyStackSynthesizer(),
     )
     app.synth()
 
