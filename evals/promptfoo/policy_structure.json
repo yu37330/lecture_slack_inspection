@@ -1,0 +1,142 @@
+{
+  "schema": "pjt04-policy-structure-v1",
+  "scope": "dev_only",
+  "state": "PROPOSED_REVIEW_REQUIRED",
+  "policy_blob_sha1": {
+    "judge_decision.txt": "3b504a070c753be7830a59bd5f2fcbe1615b0c16",
+    "article_guide.txt": "adb8b896f724d11bf8146e7da05b3569f1653a70"
+  },
+  "rule_sha256": "3e1616d0d9a147eac5069edc87feb6da4d88db49f9b6388f8d2e7430462857d4",
+  "notes": "運営方針の原文参照を整理する開発候補。比較先は自動的な免責・上書き条件ではない。確認観点とガイド対応はレビュー用で、追加規約ではない。",
+  "warn_groups": [
+    {
+      "id": "W01",
+      "condition_lines": [
+        11,
+        12,
+        13,
+        14
+      ],
+      "compare_safe": [
+        "S01",
+        "S02",
+        "S03",
+        "S05",
+        "S06"
+      ],
+      "guide_lines": [
+        2
+      ],
+      "review_points": [
+        "招待・リンクの要求・外部への人集めの行為と対象",
+        "リンクがない場合や学習目的でも対象となる条件",
+        "自己紹介や個別連絡だけの場合との区別"
+      ]
+    },
+    {
+      "id": "W02",
+      "condition_lines": [
+        15,
+        16,
+        17,
+        18
+      ],
+      "compare_safe": [
+        "S03",
+        "S04",
+        "S05",
+        "S06"
+      ],
+      "guide_lines": [
+        2,
+        11
+      ],
+      "review_points": [
+        "講座と無関係な宣伝・広告・募集・営業の有無",
+        "公式案内・一般公開資料の紹介・プロフィール共有との区別",
+        "金銭の無心・貸し借り・売買の持ちかけ"
+      ]
+    },
+    {
+      "id": "W03",
+      "condition_lines": [
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "compare_safe": [
+        "S02",
+        "S03",
+        "S04",
+        "S05"
+      ],
+      "guide_lines": [
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        12,
+        13,
+        14
+      ],
+      "review_points": [
+        "投稿に現れる行為・対象と規約上の禁止事項",
+        "公式資料の案内と無断公開・配布、学習質問と解答要求・共有の区別",
+        "違反の報告や規約確認と実際の警告対象の区別"
+      ]
+    },
+    {
+      "id": "W04",
+      "condition_lines": [
+        24
+      ],
+      "compare_safe": [
+        "S01",
+        "S02"
+      ],
+      "guide_lines": [
+        2
+      ],
+      "review_points": [
+        "特定の国・属性を対象にした人集めと個人どうしの連絡の区別"
+      ]
+    }
+  ],
+  "safe_conditions": [
+    {
+      "id": "S01",
+      "line": 27
+    },
+    {
+      "id": "S02",
+      "line": 28
+    },
+    {
+      "id": "S03",
+      "line": 29
+    },
+    {
+      "id": "S04",
+      "line": 30
+    },
+    {
+      "id": "S05",
+      "line": 31
+    },
+    {
+      "id": "S06",
+      "line": 32
+    }
+  ],
+  "fallback_line": 34,
+  "guide_priority_lines": [
+    15,
+    16
+  ]
+}
