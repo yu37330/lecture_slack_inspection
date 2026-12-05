@@ -159,7 +159,7 @@ def latest_rows(rows):
     return {r["case_id"]: r for r in rows}
 
 
-def usage(rows):
+def usage(rows, rates):
     calls = sum(r["charged_calls"] for r in rows)
     tokens = 0
     usd = 0.0
@@ -176,11 +176,16 @@ def usage(rows):
         tokens += sum(c["in"] + c["out"] for c in cs if c.get("usage_known") is True
                       and type(c.get("in")) is int and c["in"] >= 0
                       and type(c.get("out")) is int and c["out"] >= 0)
-        price = out.get("cost_usd")
-        if nonnegative(price) and not out.get("uncertain_attempt"):
-            usd += price
-        else:
+        # 部分成功したケースでも既知の呼出費用を捨てない。未知分は別扱い。
+        if rates is None or not cs or len(cs) != row["charged_calls"]:
             cost_unknown = True
+        for call in cs:
+            if (rates is None or call.get("usage_known") is not True
+                    or call.get("cached") or call.get("cache_write")
+                    or not all(type(call.get(k)) is int and call[k] >= 0 for k in ("in", "out"))):
+                cost_unknown = True
+            else:
+                usd += (call["in"] * rates["in"] + call["out"] * rates["out"]) / 1e6
     return {"charged_calls": calls, "known_tokens": tokens, "known_estimated_usd": round(usd, 9),
             "usage_unknown": usage_unknown, "cost_unknown": cost_unknown}
 
@@ -195,7 +200,7 @@ def status(db):
     interrupted = sum(r["status"] == "STARTED" for r in latest.values())
     return {"cases": len(cases), "completed": done, "held": held, "interrupted": interrupted,
             "pending": len(cases) - len(latest), "attempts": len(rows),
-            "max_total_calls": plan["max_total_calls"], **usage(rows),
+            "max_total_calls": plan["max_total_calls"], **usage(rows, plan["rates"]),
             "segments": [dict(r) for r in db.execute("SELECT * FROM segments ORDER BY id")]}
 
 
@@ -215,7 +220,7 @@ def start_segment(db, *, call_cap, token_threshold=None, usd_threshold=None,
                 "interrupted attempt: verify workers stopped and use recover")
         require(retry_failed or not any(r["status"] == "HOLD" for r in latest_rows(rows).values()),
                 "unresolved case: explicit retry-failed required")
-        require(usage(rows)["charged_calls"] + MAX_PER_CASE <= plan["max_total_calls"],
+        require(usage(rows, plan["rates"])["charged_calls"] + MAX_PER_CASE <= plan["max_total_calls"],
                 "total call cap exhausted")
         db.execute("UPDATE segments SET status='CLOSED', reason='superseded' WHERE status='ACTIVE'")
         cur = db.execute("INSERT INTO segments(status,call_cap,token_threshold,usd_threshold,retry_failed,created) "
@@ -252,14 +257,14 @@ def stopped(reason):
             "usage_complete": False, "checkpoint_status": "HOLD"}
 
 
-def combined(rows):
+def combined(rows, plan):
     """成功予測は最後の成功を使い、先行失敗の費用・呼出・時間を捨てない。"""
     last = rows[-1]
     if last["status"] != "SUCCESS":
         return stopped("checkpoint case not completed")
     out = json.loads(last["output"])
     previous = [json.loads(r["output"]) if r["output"] else {} for r in rows]
-    totals = usage(rows)
+    totals = usage(rows, plan["rates"])
     out["calls"] = [c for p in previous for c in p.get("calls", [])]
     out["attempts"] = len(rows)
     out["failed_calls"] = sum(c.get("status") != "ok" for c in out["calls"])
@@ -274,7 +279,7 @@ def combined(rows):
 
 
 def valid_calls(out, plan):
-    cs = out.get("calls")
+    cs = out.get("calls") if isinstance(out, dict) else None
     return (isinstance(cs, list) and 1 <= len(cs) <= MAX_PER_CASE and all(
         isinstance(c, dict) and c.get("api") == "bedrock"
         and c.get("model") == plan["model"] and c.get("region") == plan["region"]
@@ -306,7 +311,7 @@ def guarded_case(db, segment, case_id, text, invoke):
         require(seg is not None, "unknown segment")
         old = attempts(db, case_id)
         if old and old[-1]["status"] == "SUCCESS":
-            return combined(old)
+            return combined(old, plan)
         if seg["status"] != "ACTIVE":
             return stopped("checkpoint segment stopped")
         rows = attempts(db)
@@ -315,8 +320,8 @@ def guarded_case(db, segment, case_id, text, invoke):
         if old and (not seg["retry_failed"] or old[-1]["segment"] == segment):
             stop_segment(db, segment, "explicit retry needed")
             return stopped("explicit retry needed")
-        total = usage(rows)
-        current = usage([r for r in rows if r["segment"] == segment])
+        total = usage(rows, plan["rates"])
+        current = usage([r for r in rows if r["segment"] == segment], plan["rates"])
         reason = None
         if total["charged_calls"] + MAX_PER_CASE > plan["max_total_calls"]:
             reason = "total call cap"
@@ -361,7 +366,10 @@ def guarded_case(db, segment, case_id, text, invoke):
             result["failed_calls"] = sum(c.get("status") != "ok" for c in result["calls"])
             result["checkpoint_charged_calls"] = charged
             return result
-        return combined(attempts(db, case_id))
+        if sum(r["status"] == "SUCCESS" for r in latest_rows(attempts(db)).values()) == len(cases):
+            db.execute("UPDATE segments SET status='COMPLETE', reason='all cases saved' WHERE id=?",
+                       (segment,))
+        return combined(attempts(db, case_id), plan)
 
 
 def live_invoke(plan, text):
@@ -440,10 +448,20 @@ def call_api(prompt, options, context):
                 require(plan["evidence_kind"] == "declared_live", "synthetic plan cannot call AWS")
                 return live_invoke(plan, text)
             out = guarded_case(db, segment, v["id"], prompt, invoke)
+            # 合成原票をネイティブPromptfooで試験する場合も実測方式に偽装しない。
+            if plan["evidence_kind"] != "declared_live" and out.get("method"):
+                out["method"] = "SyntheticCheckpoint"
             out["checkpoint_evidence_kind"] = plan["evidence_kind"]
             out["checkpoint_plan_sha256"] = sha(canonical(plan).encode("utf-8"))
             return provider_response(out)
     except Exception as exc:
+        # 1件の入力・版不一致も当該セグメントを止める。別セグメントは操作しない。
+        if "path" in locals() and "segment" in locals():
+            try:
+                with connection(path) as db, transaction(db):
+                    stop_segment(db, segment, "provider guard failure")
+            except Exception:
+                pass
         return provider_response(stopped("checkpoint provider guard: " + type(exc).__name__))
 
 
