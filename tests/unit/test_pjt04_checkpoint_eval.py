@@ -202,3 +202,29 @@ def test_old_config_assertions_identical():
     checkpoint = yaml.safe_load((Path(cp.__file__).parent / "promptfooconfig.checkpoint.yml").read_bytes())
     for key in ("defaultTest", "prompts", "tests"):
         assert original[key] == checkpoint[key]
+
+
+def test_final_receipt_must_match_checkpoint(tmp_path):
+    path, cases, plan = fixture_db(tmp_path, n=2, rates={"in": 1, "out": 2})
+    with cp.connection(path) as db:
+        with pytest.raises(ValueError, match="synthetic"):
+            cp.verify_results(db, b"{}")
+        # テスト内のローカル原票のみ。AWSへの実通信を行わない。
+        plan["evidence_kind"] = "declared_live"
+        db.execute("UPDATE plan SET body=?", (cp.canonical(plan),))
+        s = start(db)
+        items = []
+        for case in cases:
+            out = run(db, s, case, lambda _: result(warn=case["vars"]["expected_is_violation"]))
+            out["checkpoint_evidence_kind"] = "declared_live"
+            out["checkpoint_plan_sha256"] = cp.sha(cp.canonical(plan).encode("utf-8"))
+            items.append({"vars": case["vars"], "response": {"output": out}})
+        wrap = lambda rows: cp.canonical({"results": {"results": rows}}).encode()
+        report = cp.verify_results(db, wrap(items))
+        assert report["prediction_complete"] and report["api_calls"] == 3
+        assert report["total_cost_usd"] == 0.00036
+        with pytest.raises(ValueError, match="incomplete"):
+            cp.verify_results(db, wrap(items[:1]))
+        items[0]["response"]["output"]["is_violation"] = True
+        with pytest.raises(ValueError, match="saved result"):
+            cp.verify_results(db, wrap(items))
