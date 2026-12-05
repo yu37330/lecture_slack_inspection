@@ -38,7 +38,9 @@ def test_structure_coverage_and_source_preservation():
     assert len(design["warn_groups"]) == 4 and len(design["safe_conditions"]) == 6
     assert len([i for g in design["warn_groups"] for i in g["condition_lines"]]) == 14
     assert candidate.count("対照確認先:") == 4
-    assert all(p not in candidate for g in design["warn_groups"] for p in g["review_points"])
+    # 確認観点が原典と同じ表現の場合は、その既存出現を許す。新規注入だけを検出する。
+    assert all(candidate.count(p) == original.count(p)
+               for g in design["warn_groups"] for p in g["review_points"])
     assert ps.bundle() == ps.bundle()
     assert ps.bundle()["state"] == "PROPOSED_REVIEW_REQUIRED"
 
