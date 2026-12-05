@@ -465,6 +465,39 @@ def call_api(prompt, options, context):
         return provider_response(stopped("checkpoint provider guard: " + type(exc).__name__))
 
 
+def verify_results(db, raw):
+    """ネイティブPromptfooの最終原票を全ケースの保存済み結果と照合する。"""
+    from validate_bedrock_run import validate_run
+    plan = read_plan(db)
+    require(plan["evidence_kind"] == "declared_live", "synthetic evidence is not official B0")
+    cases, _ = dataset(plan["dataset_path"], plan["dataset_sha256"])
+    receipt = json.loads(raw)
+    items = receipt["results"]["results"]
+    require(isinstance(items, list) and len(items) == len(cases), "incomplete Promptfoo receipt")
+    require(receipt.get("synthetic") is not True, "synthetic receipt")
+    by_id = {c["vars"]["id"]: c["vars"] for c in cases}
+    plan_sha = sha(canonical(plan).encode("utf-8"))
+    seen = set()
+    for item in items:
+        v = item.get("vars", {})
+        cid = v.get("id")
+        require(cid in by_id and cid not in seen, "receipt case mismatch")
+        seen.add(cid)
+        rows = attempts(db, cid)
+        require(bool(rows) and rows[-1]["status"] == "SUCCESS", "checkpoint case unresolved")
+        expected = combined(rows, plan)
+        expected["checkpoint_evidence_kind"] = plan["evidence_kind"]
+        expected["checkpoint_plan_sha256"] = plan_sha
+        require((item.get("response") or {}).get("output") == expected,
+                "receipt does not match saved result")
+    report = validate_run(cases, items, plan["model"], plan["region"])
+    require(report["prediction_complete"], "official receipt incomplete")
+    report.update(plan_sha256=plan_sha, receipt_sha256=sha(raw),
+                  dataset_sha256=plan["dataset_sha256"], checkpoint=usage(attempts(db), plan["rates"]),
+                  evidence_kind=plan["evidence_kind"])
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, required=True)
@@ -483,6 +516,8 @@ def main():
     start.add_argument("--retry-failed", action="store_true")
     start.add_argument("--confirmed-window", action="store_true")
     sub.add_parser("status")
+    verify = sub.add_parser("verify-results")
+    verify.add_argument("--results", type=Path, required=True)
     rec = sub.add_parser("recover")
     rec.add_argument("--acknowledge-unknown-spend", action="store_true")
     args = parser.parse_args()
@@ -513,6 +548,8 @@ def main():
                                     usd_threshold=args.usd_threshold, retry_failed=args.retry_failed,
                                     confirm_window=args.confirmed_window)
             print(canonical({"segment": segment, "aws_calls": 0}))
+        elif args.command == "verify-results":
+            print(canonical(verify_results(db, args.results.read_bytes())))
         elif args.command == "recover":
             print(canonical({"recovered": recover(db, acknowledge_unknown=args.acknowledge_unknown_spend)}))
         else:
