@@ -1,0 +1,41 @@
+# Slack 監視 App の違反検知の評価（本番の判定のコード ViolationDetector をそのまま呼ぶ）
+# 使い方は evals/README.md。データセットは load_dataset.py で datasets/testcases.yaml に変換してから使う
+description: PJT04 route B - guarded Bedrock checkpoint
+
+providers:
+  - id: file://checkpoint_eval.py
+    label: bedrock-checkpoint
+    # モデル・アカウント・評価データはローカルの固定planで照合する
+    config:
+      workers: 1
+
+# 投稿の本文をそのままプロバイダーに渡す
+prompts:
+  - "{{text}}"
+
+defaultTest:
+  assert:
+    # 合否: 違反かどうかの一致。判定の失敗は不合格にし、理由に「判定の失敗」と書く（集計では取りこぼしと分ける）
+    - type: javascript
+      metric: Detection
+      value: |
+        if (output.error) {
+          return { pass: false, score: 0, reason: `判定の失敗: ${output.error}` };
+        }
+        const ok = output.is_violation === context.vars.expected_is_violation;
+        return { pass: ok, score: ok ? 1 : 0,
+                 reason: `expected=${context.vars.expected_is_violation} got=${output.is_violation} (${output.method})` };
+    # 参考: 条文の一致（正しく警告したものだけを見る。合否には入れない）
+    - type: javascript
+      metric: Article
+      weight: 0
+      value: |
+        if (output.error || !context.vars.expected_is_violation || !output.is_violation) {
+          return { pass: true, score: 1, reason: '対象外' };
+        }
+        const ok = output.article_id === context.vars.expected_article;
+        return { pass: true, score: ok ? 1 : 0,
+                 reason: `expected=${context.vars.expected_article} got=${output.article_id}` };
+
+tests:
+  - file://datasets/testcases.yaml
