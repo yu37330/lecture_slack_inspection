@@ -23,22 +23,22 @@ export AWS_DEFAULT_REGION=ap-northeast-1
 export PROMPTFOO_DISABLE_TELEMETRY=1
 export PROMPTFOO_PYTHON=/path/to/python3.12
 export PJT04_CHECKPOINT_DB=/private/local/path/b0.sqlite
+export PROMPTFOO_CONFIG_DIR=/private/local/path/promptfoo-state
 DATA=/private/local/path/testcases.yaml
 ACCOUNT=$(aws sts get-caller-identity --profile "$AWS_PROFILE" --query Account --output text)
 # ACCOUNTが割当済み講座アカウントであることを目視照合
 # 例: 354件×最大2呼出 + 明示的な再試行用の余裕は利用枠に応じて本人が決定。
-python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" init \
+"$PROMPTFOO_PYTHON" checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" init \
   --dataset "$DATA" --profile "$AWS_PROFILE" --account "$ACCOUNT" \
   --max-total-calls 708
 
 # 以下の10回は例。運営の確認済み利用枠に応じて設定する。
 # start自体は推論しない。出力のsegment番号を環境変数へ指定する。
-python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" start --confirmed-window --max-calls 10
+"$PROMPTFOO_PYTHON" checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" start --confirmed-window --max-calls 10
 export PJT04_CHECKPOINT_SEGMENT=1
-# 設定ファイルのtestsの参照先（Git除外のdatasets/testcases.yaml）と
-# initしたDATAの内容を一致させる。コピーはローカルのみ。
-npx --no-install promptfoo eval -c promptfooconfig.checkpoint.yml --no-cache --max-concurrency 1 -o /private/local/path/segment-1.json
-python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" status
+# initしたデータをそのまま指定する。Git内へのコピーは不要。
+npx --no-install promptfoo eval -c promptfooconfig.checkpoint.yml --tests "$DATA" --no-cache --max-concurrency 1 --no-share -o /private/local/path/segment-1.json
+"$PROMPTFOO_PYTHON" checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" status
 ```
 
 次の利用枠確認後、新しいstartでセグメント番号を変更し、同じ全データ・同じ設定で別の出力ファイルへ実行する。既存成功例はSQLiteから返される。失敗例の再試行にはstartの `--retry-failed` が必要。トークン/推定USD停止閾値は `--token-threshold` / `--usd-threshold`（後者はinit時に両単価が必要）。キャッシュがあっても --no-cache を省略しない。
@@ -46,14 +46,16 @@ python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" status
 中断状態のrecoverは旧ワーカーが停止した場合だけ:
 
 ```bash
-python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" recover --acknowledge-unknown-spend
+"$PROMPTFOO_PYTHON" checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" recover --acknowledge-unknown-spend
 ```
 
 全件成功後のネイティブPromptfoo原票を照合する。部分原票は正式B0として採用しない。
 
 ```bash
-python checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" verify-results --results /private/local/path/final.json
-python summarize.py /private/local/path/final.json
+"$PROMPTFOO_PYTHON" checkpoint_eval.py --db "$PJT04_CHECKPOINT_DB" verify-results --results /private/local/path/final.json
+"$PROMPTFOO_PYTHON" summarize.py /private/local/path/final.json
 ```
 
 合成原票は実推論と区別する。価格・呼出情報が欠損した場合、完全な費用は確定しない。初回の本番評価は未実施。
+
+2026-12-05 合成検証: Windows Python 3.12、新規15/15・全アプリ495/495合格。Promptfoo 0.120.19のネイティブCLIで合成4件を2セグメントに分割し、初回2件成功/2件HOLD、2回目4件成功・保存試行4件・模擬Converse6回を確認。合成結果は実測用validate_runで不適格となる。Node側のbetter-sqlite3ネイティブbindings欠落は、隔離環境の該当依存だけnpm rebuildで復旧し、SQLiteメモリDBとCLI起動を確認した。実AWS推論は0回。
