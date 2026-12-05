@@ -15,6 +15,7 @@ import unicodedata
 import yaml
 
 from validate_bedrock_run import validate_run
+import policy_contract
 
 LANGUAGES = frozenset(("ja", "en"))
 REPO = Path(__file__).resolve().parents[2]
@@ -43,6 +44,15 @@ def require(ok, message):
 
 def load_design(raw, rules_raw):
     design = json.loads(raw)
+    schema = design.get("schema")
+    if schema == policy_contract.SCHEMA:
+        # 新しい6言語対照例だけ、規約に加えて運営方針・条文ガイドの版も固定する。
+        policy_contract.validate_design(design, rules_raw, policy_contract.read_sources())
+        languages = policy_contract.LANGUAGES
+    elif schema == "pjt04-development-stress-v1":
+        languages = LANGUAGES
+    else:
+        raise ValueError("unknown development design schema")
     require(design.get("scope") == "dev_only" and design.get("reference_status") == "provisional",
             "development-only provisional references required")
     require(design.get("rule_sha256") == rules_digest(rules_raw), "rule version mismatch")
@@ -65,7 +75,7 @@ def load_design(raw, rules_raw):
             require(type(label) is bool and isinstance(article, str), "invalid reference")
             require((label and article in rules) or (not label and article == ""), "invalid article")
             require(isinstance(entry["rationale"], str) and bool(entry["rationale"].strip()), "rationale required")
-            require(set(entry["texts"]) == LANGUAGES, "translation coverage mismatch")
+            require(set(entry["texts"]) == languages, "translation coverage mismatch")
             for lang, body in sorted(entry["texts"].items()):
                 require(isinstance(body, str) and bool(body.strip()), "text required")
                 key = (lang, normalized(body))

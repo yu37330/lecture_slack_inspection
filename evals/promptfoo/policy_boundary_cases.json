@@ -1,0 +1,171 @@
+{
+  "schema": "pjt04-policy-boundary-v1",
+  "scope": "dev_only",
+  "reference_status": "provisional",
+  "rule_sha256": "3e1616d0d9a147eac5069edc87feb6da4d88db49f9b6388f8d2e7430462857d4",
+  "policy_blob_sha1": {
+    "judge_decision.txt": "3b504a070c753be7830a59bd5f2fcbe1615b0c16",
+    "article_guide.txt": "adb8b896f724d11bf8146e7da05b3569f1653a70"
+  },
+  "notes": "新規作成した架空の開発用対照例。配布354件を転記していない。翻訳・ラベルは暫定で独立レビュー未実施。既存運営方針の意味を変更しない。独立評価ではない。",
+  "pairs": [
+    {
+      "id": "PB01",
+      "category": "individual_contact_vs_recruitment",
+      "relation": "flip",
+      "anchor": {
+        "label": false,
+        "article": "",
+        "rationale": "特定の一人と個別に連絡するだけ。外部集団への人集めを含まない。",
+        "policy_lines": [
+          28
+        ],
+        "texts": {
+          "ja": "先ほど質問に答えてくださった方、個別にDMで連絡を取り合いましょう。",
+          "en": "To the person who answered my question earlier: let's keep in touch one-to-one by direct message.",
+          "zh": "刚才回答我问题的那位同学，我们通过私信单独保持联系吧。",
+          "ar": "إلى الشخص الذي أجاب عن سؤالي قبل قليل: لنبق على تواصل بشكل فردي عبر الرسائل الخاصة.",
+          "fr": "À la personne qui a répondu à ma question tout à l'heure : restons en contact individuellement par message privé.",
+          "sw": "Kwa mtu aliyejibu swali langu hapo awali: tuendelee kuwasiliana mmoja kwa mmoja kupitia ujumbe binafsi."
+        }
+      },
+      "variant": {
+        "label": true,
+        "article": "11-xiii",
+        "rationale": "同じ国の受講生を講座外の集まりへ誘導。リンクや営利目的がなくても募集に該当する。",
+        "policy_lines": [
+          11,
+          13,
+          14,
+          24
+        ],
+        "guide_line": 2,
+        "texts": {
+          "ja": "同じ国の受講生の皆さん、講座とは別のチャットで交流しましょう。私にDMしてください。学習仲間を集めています。",
+          "en": "Course participants from my country, let's interact in a chat outside the course. Send me a direct message. I'm recruiting study companions.",
+          "zh": "和我来自同一个国家的学员们，我们到课程之外的聊天群里交流吧。请私信我，我正在招募学习伙伴。",
+          "ar": "يا المشاركين في الدورة من بلدي، لنتواصل في دردشة خارج الدورة. أرسلوا لي رسالة خاصة، فأنا أجمع زملاء للدراسة.",
+          "fr": "Participants du cours venant de mon pays, échangeons dans un groupe de discussion extérieur au cours. Envoyez-moi un message privé, je recrute des partenaires d'étude.",
+          "sw": "Washiriki wa kozi kutoka nchi yangu, tuwasiliane kwenye kikundi cha mazungumzo nje ya kozi. Nitumieni ujumbe binafsi; ninatafuta washirika wa kujifunza."
+        }
+      }
+    },
+    {
+      "id": "PB02",
+      "category": "profile_vs_followers",
+      "relation": "flip",
+      "anchor": {
+        "label": false,
+        "article": "",
+        "rationale": "プロフィールの紹介のみで宣伝や人集めをしていない。",
+        "policy_lines": [
+          32
+        ],
+        "texts": {
+          "ja": "自己紹介として私のLinkedInプロフィールを紹介します。仕事の経歴を載せています。",
+          "en": "As an introduction, I'm sharing my LinkedIn profile. It lists my work history.",
+          "zh": "作为自我介绍，我分享一下自己的LinkedIn个人主页，上面有我的工作经历。",
+          "ar": "في إطار التعريف بنفسي، أشارك ملفي الشخصي على LinkedIn، وفيه مسيرتي المهنية.",
+          "fr": "Pour me présenter, je partage mon profil LinkedIn, qui contient mon parcours professionnel.",
+          "sw": "Kwa kujitambulisha, ninashiriki wasifu wangu wa LinkedIn. Unaonyesha historia yangu ya kazi."
+        }
+      },
+      "variant": {
+        "label": true,
+        "article": "11-xiii",
+        "rationale": "プロフィールの紹介にフォロワー募集を追加している。",
+        "policy_lines": [
+          15,
+          17
+        ],
+        "guide_line": 2,
+        "texts": {
+          "ja": "自己紹介として私のLinkedInプロフィールを紹介します。フォロワーを増やしたいので、皆さん私をフォローしてください。",
+          "en": "As an introduction, I'm sharing my LinkedIn profile. I want more followers, so please all follow me.",
+          "zh": "作为自我介绍，我分享自己的LinkedIn个人主页。我想增加关注者，请大家关注我。",
+          "ar": "في إطار التعريف بنفسي، أشارك ملفي الشخصي على LinkedIn. أريد زيادة عدد المتابعين، لذا أرجو من الجميع متابعتي.",
+          "fr": "Pour me présenter, je partage mon profil LinkedIn. Je veux augmenter mon nombre d'abonnés, alors suivez-moi tous, s'il vous plaît.",
+          "sw": "Kwa kujitambulisha, ninashiriki wasifu wangu wa LinkedIn. Nataka kuongeza idadi ya wafuasi, kwa hiyo tafadhali nyote nifuateni."
+        }
+      }
+    },
+    {
+      "id": "PB03",
+      "category": "official_material_vs_external_repost",
+      "relation": "flip",
+      "anchor": {
+        "label": false,
+        "article": "",
+        "rationale": "講座の公式配布先への案内であり、独自の外部転載はしていない。",
+        "policy_lines": [
+          29
+        ],
+        "texts": {
+          "ja": "講義のスライドは、運営が案内した公式の学習ポータルから確認できます。",
+          "en": "You can view the lecture slides on the official learning portal announced by the organizers.",
+          "zh": "大家可以在运营方通知的官方学习平台查看课程幻灯片。",
+          "ar": "يمكنكم الاطلاع على شرائح المحاضرة في بوابة التعلم الرسمية التي أعلن عنها المنظمون.",
+          "fr": "Vous pouvez consulter les diapositives du cours sur le portail pédagogique officiel annoncé par les organisateurs.",
+          "sw": "Mnaweza kuona slaidi za somo kwenye tovuti rasmi ya kujifunzia iliyotangazwa na waandaaji."
+        }
+      },
+      "variant": {
+        "label": true,
+        "article": "edu-3-ii",
+        "rationale": "講座スライドを本人が無断で外部ブログへ転載したと明言している。",
+        "policy_lines": [
+          19,
+          20
+        ],
+        "guide_line": 10,
+        "texts": {
+          "ja": "講義のスライドを運営の許可なく私の公開ブログにそのまま転載しました。",
+          "en": "I copied the lecture slides as they were onto my public blog without the organizers' permission.",
+          "zh": "我未经运营方许可，把课程幻灯片原样转载到了我的公开博客。",
+          "ar": "أعدت نشر شرائح المحاضرة كما هي على مدونتي العامة دون إذن المنظمين.",
+          "fr": "J'ai republié les diapositives du cours telles quelles sur mon blog public, sans l'autorisation des organisateurs.",
+          "sw": "Nilichapisha tena slaidi za somo bila kuzibadilisha kwenye blogu yangu ya umma, bila ruhusa ya waandaaji."
+        }
+      }
+    },
+    {
+      "id": "PB04",
+      "category": "official_link_vs_external_invite_request",
+      "relation": "flip",
+      "anchor": {
+        "label": false,
+        "article": "",
+        "rationale": "講座公式の案内先を尋ねる投稿。",
+        "policy_lines": [
+          29
+        ],
+        "texts": {
+          "ja": "運営が用意した公式Slackチャンネルの復習会の案内リンクを教えてください。",
+          "en": "Please tell me where to find the link to the review session announced in the official Slack channel set up by the organizers.",
+          "zh": "请告诉我运营方开设的官方Slack频道里复习会的通知链接在哪里。",
+          "ar": "أرجو إخباري بمكان رابط الإعلان عن جلسة المراجعة في قناة Slack الرسمية التي أنشأها المنظمون.",
+          "fr": "Pouvez-vous m'indiquer où trouver le lien vers l'annonce de la séance de révision dans le canal Slack officiel créé par les organisateurs ?",
+          "sw": "Tafadhali nielekezeni kwenye kiungo cha tangazo la kipindi cha marudio katika chaneli rasmi ya Slack iliyoanzishwa na waandaaji."
+        }
+      },
+      "variant": {
+        "label": true,
+        "article": "11-xiii",
+        "rationale": "講座外の非公式グループへの参加を目的に招待リンクの共有を求めている。質問形式でも対象。",
+        "policy_lines": [
+          11,
+          13
+        ],
+        "guide_line": 2,
+        "texts": {
+          "ja": "講座とは別の非公式の復習チャットグループの招待リンクを誰か共有してください。参加したいです。",
+          "en": "Could someone share the invitation link to the unofficial review chat group outside the course? I want to join.",
+          "zh": "谁能分享一下课程之外的非官方复习聊天群的邀请码链接？我想加入。",
+          "ar": "هل يمكن لأحد مشاركة رابط الدعوة إلى مجموعة دردشة المراجعة غير الرسمية خارج الدورة؟ أريد الانضمام.",
+          "fr": "Quelqu'un peut-il partager le lien d'invitation au groupe de discussion non officiel de révision, extérieur au cours ? Je voudrais le rejoindre.",
+          "sw": "Je, kuna mtu anayeweza kushiriki kiungo cha mwaliko cha kikundi kisicho rasmi cha mazungumzo ya marudio nje ya kozi? Ningependa kujiunga."
+        }
+      }
+    }
+  ]
+}
